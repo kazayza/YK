@@ -88,7 +88,8 @@ namespace YKCoatings.Services
             {
                 if (detail.IssueDetailID <= 0 || detail.ItemID <= 0 || detail.UnitID <= 0 || detail.IssuedQty <= 0)
                     throw new InvalidOperationException($"بيانات غير صالحة في سطر إذن الصرف {detail.LineNumber}.");
-                if (!detail.POMaterialID.HasValue || detail.POMaterialID.Value <= 0)
+                if (issue.ProductionOrderID.HasValue &&
+                    (!detail.POMaterialID.HasValue || detail.POMaterialID.Value <= 0))
                     throw new InvalidOperationException($"سطر الصرف {detail.LineNumber} غير مرتبط بمادة أمر تصنيع؛ لم يُخصم المخزون.");
 
                 var unitMap = await connection.QueryFirstOrDefaultAsync<IssueItemUnitMap>(

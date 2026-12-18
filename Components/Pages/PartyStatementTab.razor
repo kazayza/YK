@@ -1,0 +1,201 @@
+@using YKCoatings.Services
+@using YKCoatings.Models
+@inject PartyStatementService StatementService
+@inject IJSRuntime JS
+
+<div class="tab-panel luxury-fade">
+    <div class="tab-header">
+        <div class="tab-icon dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3v18h18" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></svg></div>
+        <div><h3>@Title</h3><p>@SummaryText</p></div>
+    </div>
+
+    <div class="statement-filter">
+        <div class="form-field">
+            <label class="field-label">من تاريخ</label>
+            <input type="date" class="field-input" @bind="fromDate" />
+        </div>
+        <div class="form-field">
+            <label class="field-label">إلى تاريخ</label>
+            <input type="date" class="field-input" @bind="toDate" />
+        </div>
+        <button type="button" class="btn-luxury btn-primary-luxury" @onclick="LoadAsync" disabled="@isLoading">عرض</button>
+        <button type="button" class="btn-luxury btn-ghost-luxury" @onclick="ClearFilterAsync" disabled="@isLoading">كل الحركات</button>
+        @if (CanPrint)
+        {
+            <button type="button" class="btn-luxury btn-ghost-luxury" @onclick="PrintAsync" disabled="@(isLoading || isPrinting || statement == null)">
+                @if (isPrinting){<div class="btn-spinner-sm"></div>}else{<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="15" height="15"><path d="M6 9V2h12v7" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><path d="M6 14h12v8H6z" /></svg>}
+                طباعة
+            </button>
+        }
+    </div>
+
+    @if (isLoading && statement == null)
+    {
+        <div class="loading-luxury small" role="status"><div class="loader-luxury"></div>جاري تحميل كشف الحساب...</div>
+    }
+    else if (loadDenied)
+    {
+        <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">ليس لديك صلاحية قراءة كشف الحساب.</div>
+    }
+    else if (loadFailed)
+    {
+        <div class="msg-luxury msg-error" role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+            <span>@loadError</span>
+            <button type="button" class="btn-luxury btn-ghost-luxury" @onclick="LoadAsync" disabled="@isLoading">إعادة المحاولة</button>
+        </div>
+    }
+    else if (statement != null)
+    {
+        @if (IsSupplier && statement.RecordedOpeningBalance != 0)
+        {
+            <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">
+                الرصيد الافتتاحي المسجل في بيانات المورد @statement.RecordedOpeningBalance.ToString("#,##0.00") ج.م لا يدخل في رصيد النظام الحالي، لذا لا يشمله هذا الكشف.
+            </div>
+        }
+        <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury">
+            <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>المستند</th><th>الحالة</th><th>@DebitLabel</th><th>@CreditLabel</th><th>الرصيد</th></tr></thead>
+            <tbody>
+                <tr class="statement-opening-row">
+                    <td class="td-num"></td>
+                    <td class="td-muted">@(statement.FromDate.HasValue ? statement.FromDate.Value.ToString("dd/MM/yyyy") : "—")</td>
+                    <td colspan="3"><strong>رصيد أول المدة</strong></td>
+                    <td class="num-cell">—</td>
+                    <td class="num-cell">—</td>
+                    <td class="num-cell"><strong>@statement.OpeningBalance.ToString("#,##0.00")</strong></td>
+                </tr>
+                @{int n = 0;}
+                @foreach (var line in statement.Lines)
+                {
+                    n++;
+                    <tr>
+                        <td class="td-num">@n</td>
+                        <td class="td-muted">@line.TransDate.ToString("dd/MM/yyyy")</td>
+                        <td>@line.TransType</td>
+                        <td><span class="code-luxury">@line.DocNumber</span></td>
+                        <td class="td-muted">@(line.StatusName ?? "—")</td>
+                        <td class="num-cell @(line.DebitAmount > 0 ? "bal-danger" : "")">@(line.DebitAmount > 0 ? line.DebitAmount.ToString("#,##0.00") : "—")</td>
+                        <td class="num-cell @(line.CreditAmount > 0 ? "bal-ok" : "")">@(line.CreditAmount > 0 ? line.CreditAmount.ToString("#,##0.00") : "—")</td>
+                        <td class="num-cell"><strong>@line.Balance.ToString("#,##0.00")</strong></td>
+                    </tr>
+                }
+                @if (!statement.Lines.Any())
+                {
+                    <tr><td colspan="8" class="td-muted" style="text-align:center">لا توجد حركات في الفترة المحددة</td></tr>
+                }
+            </tbody>
+            <tfoot><tr class="total-row-luxury">
+                <td colspan="5" class="td-name">الإجمالي</td>
+                <td class="num-cell bal-danger"><strong>@statement.TotalDebit.ToString("#,##0.00")</strong></td>
+                <td class="num-cell bal-ok"><strong>@statement.TotalCredit.ToString("#,##0.00")</strong></td>
+                <td class="num-cell"><strong>@statement.ClosingBalance.ToString("#,##0.00") ج.م</strong></td>
+            </tr></tfoot>
+        </table></div></div>
+    }
+</div>
+
+<style>
+.statement-filter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
+.statement-filter .form-field{min-width:160px}
+.statement-opening-row td{background:#fef9e7}
+</style>
+
+@code {
+    [Parameter] public string PartyType { get; set; } = "customer";
+    [Parameter] public int PartyId { get; set; }
+    [Parameter] public bool CanPrint { get; set; }
+    [Parameter] public EventCallback<PartyStatementDto?> OnLoaded { get; set; }
+
+    private PartyStatementDto? statement;
+    private DateTime? fromDate;
+    private DateTime? toDate;
+    private bool isLoading;
+    private bool isPrinting;
+    private bool loadFailed;
+    private bool loadDenied;
+    private string loadError = string.Empty;
+    private int loadedPartyId;
+    private string loadedPartyType = string.Empty;
+
+    private bool IsSupplier => string.Equals(PartyType, "supplier", StringComparison.OrdinalIgnoreCase);
+    private string Title => IsSupplier ? "كشف حساب المورد" : "كشف حساب العميل";
+    private string DebitLabel => IsSupplier ? "مدين (له)" : "مدين (عليه)";
+    private string CreditLabel => IsSupplier ? "دائن (منه)" : "دائن (له)";
+    private string SummaryText => statement != null
+        ? $"{statement.Lines.Count} حركة - الرصيد الحالي في النظام: {statement.SystemCurrentBalance:#,##0.00} ج.م"
+        : isLoading ? "جارٍ تحميل كشف الحساب..."
+        : loadFailed || loadDenied ? "غير متاح" : "—";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (PartyId > 0 && (loadedPartyId != PartyId || loadedPartyType != PartyType))
+            await LoadAsync();
+    }
+
+    private async Task ClearFilterAsync()
+    {
+        fromDate = null;
+        toDate = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (PartyId <= 0 || isLoading) return;
+        isLoading = true;
+        loadFailed = false;
+        loadDenied = false;
+        loadError = string.Empty;
+        StateHasChanged();
+        try
+        {
+            statement = IsSupplier
+                ? await StatementService.GetSupplierStatementAsync(PartyId, fromDate, toDate)
+                : await StatementService.GetCustomerStatementAsync(PartyId, fromDate, toDate);
+            loadedPartyId = PartyId;
+            loadedPartyType = PartyType;
+            if (OnLoaded.HasDelegate)
+                await OnLoaded.InvokeAsync(statement);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            statement = null;
+            loadDenied = true;
+        }
+        catch (Exception)
+        {
+            loadFailed = true;
+            loadError = statement != null
+                ? "تعذر تحديث كشف الحساب؛ ما زالت آخر نتيجة ناجحة معروضة."
+                : "تعذر تحميل كشف الحساب. يرجى إعادة المحاولة.";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task PrintAsync()
+    {
+        if (PartyId <= 0 || isPrinting) return;
+        isPrinting = true;
+        StateHasChanged();
+        try
+        {
+            var html = IsSupplier
+                ? await StatementService.GenerateSupplierStatementHtmlAsync(PartyId, fromDate, toDate)
+                : await StatementService.GenerateCustomerStatementHtmlAsync(PartyId, fromDate, toDate);
+            await JS.InvokeVoidAsync("printHtml", html);
+        }
+        catch (Exception)
+        {
+            loadFailed = true;
+            loadError = "تعذر طباعة كشف الحساب. يرجى إعادة المحاولة.";
+        }
+        finally
+        {
+            isPrinting = false;
+            StateHasChanged();
+        }
+    }
+}

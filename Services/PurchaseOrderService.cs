@@ -12,6 +12,7 @@ namespace YKCoatings.Services
         private readonly AuditService _audit;
         private readonly NotificationService _notif;
         private readonly ModuleAuthorizationService _authorization;
+        private readonly SettingService _settings;
         private readonly ILogger<PurchaseOrderService> _logger;
         private const string ModuleCode = "SCR_PO";
 
@@ -20,13 +21,31 @@ namespace YKCoatings.Services
             AuditService audit,
             NotificationService notif,
             ModuleAuthorizationService authorization,
+            SettingService settings,
             ILogger<PurchaseOrderService> logger)
             : base(configuration)
         {
             _audit = audit;
             _notif = notif;
             _authorization = authorization;
+            _settings = settings;
             _logger = logger;
+        }
+
+        // نسبة الضريبة الفعلية لسطر مُدخل يدويًا: صفر عند تعطيل الضريبة في
+        // إعدادات النظام، والنسبة الافتراضية من الإعدادات عند إدخال صفر مع التفعيل.
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate)
+        {
+            var tax = await _settings.GetTaxSettingsAsync();
+            if (!tax.Enabled) return 0;
+            return requestedRate <= 0 ? tax.DefaultRate : requestedRate;
+        }
+
+        // نسبة ضريبة قادمة من مستند آخر: تبقى كما هي عند التفعيل، وتصبح صفرًا عند التعطيل.
+        private async Task<decimal> ApplyTaxEnabledAsync(decimal rate)
+        {
+            var tax = await _settings.GetTaxSettingsAsync();
+            return tax.Enabled ? rate : 0;
         }
 
         private Task RequirePurchaseOrderPermissionAsync(
@@ -455,7 +474,7 @@ namespace YKCoatings.Services
                     detail.OrderedQty,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = detail.TaxRate <= 0 ? 14 : detail.TaxRate,
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
                     detail.ExpectedDate,
                     detail.Notes,
                     detail.RequestDetailID
@@ -536,7 +555,7 @@ namespace YKCoatings.Services
                     detail.OrderedQty,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = detail.TaxRate <= 0 ? 14 : detail.TaxRate,
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
                     detail.ExpectedDate,
                     detail.Notes
                 }, transaction);

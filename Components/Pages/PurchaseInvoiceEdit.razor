@@ -9,6 +9,7 @@
 @inject PermissionService PermissionService
 @inject PurchaseInvoiceService InvService
 @inject LookupService LookupService
+@inject SettingService SettingService
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Logging.ILogger<PurchaseInvoiceEdit> Logger
@@ -120,7 +121,7 @@ else
                     @if (grnLines != null && grnLines.Any())
                     {
                         <div style="margin-top:16px"><h4 class="po-lines-title-luxury">الأصناف المستلمة (@grnLines.Count(l => l.IsSelected) مختار)</h4>
-                            <div class="tbl-card-luxury" style="margin-top:10px"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th class="tc" style="width:40px"><input type="checkbox" checked="@grnLines.All(l => l.IsSelected)" @onchange="ToggleAllGRNLines" /></th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="tc">الكمية</th><th class="tl">التكلفة</th><th class="tl">سعر الفاتورة</th><th class="tc">ضريبة %</th></tr></thead><tbody>@foreach (var line in grnLines){<tr class="@(!line.IsSelected?"tr-deselected":"")"><td class="tc"><input type="checkbox" @bind="line.IsSelected" /></td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="tc">@((line.AcceptedQty ?? line.ReceivedQty).ToString("#,##0.##"))</td><td class="tl num-cell">@line.UnitCost.ToString("#,##0.00")</td><td class="tc"><input type="number" class="inline-input-luxury" @bind="line.InvoiceUnitPrice" step="0.01" disabled="@(!line.IsSelected)" /></td><td class="tc"><input type="number" class="inline-input-luxury" style="width:70px" @bind="line.InvoiceTaxRate" step="0.01" disabled="@(!line.IsSelected)" /></td></tr>}</tbody></table></div></div>
+                            <div class="tbl-card-luxury" style="margin-top:10px"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th class="tc" style="width:40px"><input type="checkbox" checked="@grnLines.All(l => l.IsSelected)" @onchange="ToggleAllGRNLines" /></th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="tc">الكمية</th><th class="tl">التكلفة</th><th class="tl">سعر الفاتورة</th>@if (taxEnabled){<th class="tc">ضريبة %</th>}</tr></thead><tbody>@foreach (var line in grnLines){<tr class="@(!line.IsSelected?"tr-deselected":"")"><td class="tc"><input type="checkbox" @bind="line.IsSelected" /></td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="tc">@((line.AcceptedQty ?? line.ReceivedQty).ToString("#,##0.##"))</td><td class="tl num-cell">@line.UnitCost.ToString("#,##0.00")</td><td class="tc"><input type="number" class="inline-input-luxury" @bind="line.InvoiceUnitPrice" step="0.01" disabled="@(!line.IsSelected)" /></td>@if (taxEnabled){<td class="tc"><input type="number" class="inline-input-luxury" style="width:70px" @bind="line.InvoiceTaxRate" step="0.01" disabled="@(!line.IsSelected)" /></td>}</tr>}</tbody></table></div></div>
                         </div>
                     }
                 </div>
@@ -240,7 +241,7 @@ else
                     @if (!details.Any() && !showLineForm){<div class="empty-lines-luxury"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div><p>لا توجد أصناف.</p></div>}
                     else
                     {
-                        <div class="tbl-card-luxury"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="tc">الكمية</th><th class="tl">السعر</th><th class="tc">خصم%</th><th class="tc">ضريبة%</th><th class="tl">الإجمالي</th>@if (!isReadOnly && !isApprovalMode){<th class="tc">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach (var line in details){n++;<tr><td class="td-n">@n</td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="tc">@line.Quantity.ToString("#,##0.##")</td><td class="tl num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="tc">@line.DiscountPercent.ToString("#,##0.##")</td><td class="tc">@line.TaxRate.ToString("#,##0.##")</td><td class="tl num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td class="tc"><div class="line-actions-luxury">@if (permissions.CanEdit){<button class="act-btn-luxury edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if (permissions.CanDelete){<button class="act-btn-luxury del" @onclick="() => DeleteLine(line.InvoiceDetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="8" class="tl"><strong>إجمالي السطور شامل الضريبة — قبل الخصم العام والتكاليف الإضافية</strong></td><td class="tl num-cell"><strong>@details.Sum(d => d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
+                        <div class="tbl-card-luxury"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="tc">الكمية</th><th class="tl">السعر</th><th class="tc">خصم%</th>@if (taxEnabled){<th class="tc">ضريبة%</th>}<th class="tl">الإجمالي</th>@if (!isReadOnly && !isApprovalMode){<th class="tc">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach (var line in details){n++;<tr><td class="td-n">@n</td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="tc">@line.Quantity.ToString("#,##0.##")</td><td class="tl num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="tc">@line.DiscountPercent.ToString("#,##0.##")</td>@if (taxEnabled){<td class="tc">@line.TaxRate.ToString("#,##0.##")</td>}<td class="tl num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td class="tc"><div class="line-actions-luxury">@if (permissions.CanEdit){<button class="act-btn-luxury edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if (permissions.CanDelete){<button class="act-btn-luxury del" @onclick="() => DeleteLine(line.InvoiceDetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@(taxEnabled ? 8 : 7)" class="tl"><strong>إجمالي السطور@(taxEnabled ? " شامل الضريبة" : "") — قبل الخصم العام والتكاليف الإضافية</strong></td><td class="tl num-cell"><strong>@details.Sum(d => d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
                     }
 
                     @if (showLineForm)
@@ -310,9 +311,9 @@ else
                                 <div class="f-field-luxury"><label class="f-label-luxury required">الكمية</label><input type="number" class="f-input-luxury" @bind="editLine.Quantity" step="0.01" /></div>
                                 <div class="f-field-luxury"><label class="f-label-luxury required">سعر الوحدة</label><input type="number" class="f-input-luxury" @bind="editLine.UnitPrice" step="0.01" /></div>
                                 <div class="f-field-luxury"><label class="f-label-luxury">خصم %</label><input type="number" class="f-input-luxury" @bind="editLine.DiscountPercent" step="0.01" /></div>
-                                <div class="f-field-luxury"><label class="f-label-luxury">ضريبة %</label><input type="number" class="f-input-luxury" @bind="editLine.TaxRate" step="0.01" /></div>
+                                @if (taxEnabled){<div class="f-field-luxury"><label class="f-label-luxury">ضريبة %</label><input type="number" class="f-input-luxury" @bind="editLine.TaxRate" step="0.01" /></div>}
                             </div>
-                            <div class="line-calc-bar-luxury"><span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span><span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span><span>الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span></div>
+                            <div class="line-calc-bar-luxury">@if (taxEnabled){<span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span><span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span>}<span>الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span></div>
                             @if (!string.IsNullOrEmpty(lineMsg)){<div class="form-msg-luxury @(lineMsgOk?"ok":"err")">@lineMsg</div>}
                             <div class="line-form-btns-luxury"><button class="btn-luxury btn-primary-luxury" @onclick="SaveLine" disabled="@(isSavingLine || isItemQuickInfoLoading)">@if(isSavingLine){<div class="btn-spinner-sm"></div>}@(isEditLine ? "تحديث" : "إضافة")</button><button class="btn-luxury btn-ghost-luxury" @onclick="CloseLineForm">إلغاء</button></div>
                         </div>
@@ -334,13 +335,13 @@ else
                     <div class="total-item-luxury"><span class="total-label-luxury">الإجمالي الفرعي</span><span class="total-value-luxury">@DisplaySubTotal.ToString("#,##0.00")</span></div>
                     @if (DisplayDiscountAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">الخصم العام</span><span class="total-value-luxury t-discount-luxury">- @DisplayDiscountAmount.ToString("#,##0.00")</span></div>}
                     <div class="total-item-luxury"><span class="total-label-luxury">الصافي بعد الخصم</span><span class="total-value-luxury">@DisplayNetAmount.ToString("#,##0.00")</span></div>
-                    <div class="total-item-luxury"><span class="total-label-luxury">الضريبة</span><span class="total-value-luxury">@DisplayTaxAmount.ToString("#,##0.00")</span></div>
+                    @if (taxEnabled){<div class="total-item-luxury"><span class="total-label-luxury">الضريبة</span><span class="total-value-luxury">@DisplayTaxAmount.ToString("#,##0.00")</span></div>}
                     @if (CanPreviewTotals || header.ShippingCost != 0m){<div class="total-item-luxury"><span class="total-label-luxury">الشحن</span><span class="total-value-luxury">@header.ShippingCost.ToString("#,##0.00")</span></div>}
                     @if (CanPreviewTotals || header.OtherCosts != 0m){<div class="total-item-luxury"><span class="total-label-luxury">تكاليف أخرى</span><span class="total-value-luxury">@header.OtherCosts.ToString("#,##0.00")</span></div>}
                     <div class="total-item-luxury total-grand-luxury"><span class="total-label-luxury">الإجمالي</span><span class="total-value-luxury">@DisplayTotalAmount.ToString("#,##0.00") @(header.CurrencySymbol ?? "ج.م")</span></div>
                     @if (header.PaidAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المدفوع</span><span class="total-value-luxury">@header.PaidAmount.ToString("#,##0.00")</span></div>}
                     @if (DisplayRemainingAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المتبقي</span><span class="total-value-luxury" style="color:#dc2626">@DisplayRemainingAmount.ToString("#,##0.00")</span></div>}
-                    @if (CanPreviewTotals){<div class="totals-note-luxury">معاينة قبل الحفظ وفق معادلة النظام الحالية؛ تُضاف الشحن والتكاليف الأخرى بعد الضريبة.</div>}
+                    @if (CanPreviewTotals){<div class="totals-note-luxury">معاينة قبل الحفظ وفق معادلة النظام الحالية@(taxEnabled ? "؛ تُضاف الشحن والتكاليف الأخرى بعد الضريبة" : "").</div>}
                 </div>
             }
 
@@ -536,6 +537,9 @@ else
 
     private bool showLineForm = false, isEditLine = false;
     private PurchaseInvoiceDetailEditDto editLine = new();
+    private TaxSettingsDto taxSettings = new();
+    private bool taxEnabled => taxSettings.Enabled;
+    private decimal defaultTaxRate => taxEnabled ? taxSettings.DefaultRate : 0;
     private bool isSavingLine = false;
     private string lineMsg = ""; private bool lineMsgOk = true;
     private int itemQuickInfoLoadVersion, selectedItemQuickInfoId;
@@ -590,6 +594,7 @@ else
             if (!PermissionService.IsLoaded) await PermissionService.LoadPermissionsAsync(UserSession.UserID);
             permissions = PermissionService.GetModule("SCR_PINV");
             if (permissions == null || !permissions.CanView) return;
+            taxSettings = await SettingService.GetTaxSettingsAsync();
             await LoadLookups();
             if (InvoiceId > 0) await LoadInvoiceDataAsync();
             else
@@ -1210,7 +1215,7 @@ else
             {
                 line.IsSelected = true;
                 line.InvoiceUnitPrice = line.UnitCost;
-                line.InvoiceTaxRate = 14;
+                line.InvoiceTaxRate = defaultTaxRate;
             }
 
             header.GRNID = grnId;
@@ -1486,7 +1491,7 @@ else
     {
         ResetItemQuickInfoState();
         isEditLine = false;
-        editLine = new() { InvoiceID = InvoiceId, TaxRate = 14 };
+        editLine = new() { InvoiceID = InvoiceId, TaxRate = defaultTaxRate };
         lineMsg = "";
         showLineForm = true;
     }

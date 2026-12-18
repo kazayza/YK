@@ -349,37 +349,9 @@ else
                     }
                     @if (activeTab == 6 && SupplierId > 0)
                     {
-                        <div class="tab-panel luxury-fade">
-                            <div class="tab-header"><div class="tab-icon dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></div><div><h3>كشف حساب المورد</h3><p>@SupplierStatementSummaryText</p></div></div>
-                            @if (isLoadingSupplierStatement && supplierStatementLoaded)
-                            {
-                                <div class="field-hint" role="status">جارٍ تحديث كشف الحساب؛ تُعرض آخر نتيجة ناجحة.</div>
-                            }
-                            else if (supplierStatementLoadFailed && supplierStatementLoaded)
-                            {
-                                <div class="msg-luxury msg-error" role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px"><span>@supplierStatementLoadError</span><button type="button" class="btn-luxury btn-ghost-luxury" @onclick="RetryLoadSupplierStatementAsync" disabled="@isLoadingSupplierStatement">إعادة المحاولة</button></div>
-                            }
-                            @if (isLoadingSupplierStatement && !supplierStatementLoaded)
-                            {
-                                <div class="loading-luxury small" role="status"><div class="loader-luxury"></div>جاري تحميل كشف الحساب...</div>
-                            }
-                            else if (supplierStatementLoadFailed && !supplierStatementLoaded)
-                            {
-                                <div class="msg-luxury msg-error" role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px"><span>@supplierStatementLoadError</span><button type="button" class="btn-luxury btn-ghost-luxury" @onclick="RetryLoadSupplierStatementAsync" disabled="@isLoadingSupplierStatement">إعادة المحاولة</button></div>
-                            }
-                            else if (supplierStatementLoadDenied && !supplierStatementLoaded)
-                            {
-                                <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">ليس لديك صلاحية قراءة كشف حساب المورد.</div>
-                            }
-                            else if (supplierStatementLoaded && !statement.Any())
-                            {
-                                <div class="empty-luxury small"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 3v18h18"/><path d="M18 17V9"/></svg></div><h4>لا توجد حركات</h4></div>
-                            }
-                            else if (supplierStatementLoaded && statement.Any())
-                            {
-                                <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury"><thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>المستند</th><th>مدين (له)</th><th>دائن (منه)</th><th>الرصيد</th></tr></thead><tbody>@{int stn=0; decimal runBal=0;}@foreach(var st in statement){stn++; runBal+=st.DebitAmount-st.CreditAmount;<tr><td class="td-num">@stn</td><td class="td-muted">@st.TransDate.ToString("dd/MM/yyyy")</td><td>@st.TransType</td><td><span class="code-luxury">@st.DocNumber</span></td><td class="num-cell @(st.DebitAmount>0?"bal-danger":"")">@(st.DebitAmount>0?st.DebitAmount.ToString("#,##0.00"):"—")</td><td class="num-cell @(st.CreditAmount>0?"bal-ok":"")">@(st.CreditAmount>0?st.CreditAmount.ToString("#,##0.00"):"—")</td><td class="num-cell"><strong>@runBal.ToString("#,##0.00")</strong></td></tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="4" class="td-name">الإجمالي</td><td class="num-cell bal-danger"><strong>@statement.Sum(s=>s.DebitAmount).ToString("#,##0.00")</strong></td><td class="num-cell bal-ok"><strong>@statement.Sum(s=>s.CreditAmount).ToString("#,##0.00")</strong></td><td class="num-cell"><strong>@runBal.ToString("#,##0.00") ج.م</strong></td></tr></tfoot></table></div></div>
-                            }
-                        </div>
+                        <PartyStatementTab PartyType="supplier" PartyId="SupplierId"
+                                           CanPrint="@(permissions?.CanPrint == true)"
+                                           OnLoaded="OnSupplierStatementLoaded" />
                     }
                 </div>
             </div>
@@ -587,7 +559,7 @@ else
     private SupplierEditDto? originalHeader;
     private List<SupplierContactDto> contacts = new();
     private List<SupplierItemDto> supplierItems = new();
-    private List<SupplierStatementDto> statement = new();
+    private int? supplierStatementCount;
     private ModulePermissionDto? permissions;
     private List<LookupDto>? paymentTerms, currencies;
     private int paymentTermsLoadVersion;
@@ -628,12 +600,6 @@ else
     private bool supplierItemsLoadFailed;
     private bool supplierItemsLoadDenied;
     private string supplierItemsLoadError = string.Empty;
-    private int supplierStatementLoadVersion;
-    private bool isLoadingSupplierStatement;
-    private bool supplierStatementLoaded;
-    private bool supplierStatementLoadFailed;
-    private bool supplierStatementLoadDenied;
-    private string supplierStatementLoadError = string.Empty;
     private string toast = ""; private bool toastOk = true;
     private bool shouldPreventDefault = false;
     private bool showContactForm = false, showDeleteContactDialog = false;
@@ -673,14 +639,10 @@ else
         ? supplierItems.Count.ToString()
         : isLoadingSupplierItems ? "…"
         : supplierItemsLoadFailed || supplierItemsLoadDenied ? "!" : "—";
-    private string SupplierStatementSummaryText => supplierStatementLoaded
-        ? $"{statement.Count} حركة - الرصيد: {header.CurrentBalance.ToString("#,##0.00")} ج.م"
-        : isLoadingSupplierStatement ? "جارٍ تحميل كشف الحساب..."
-        : supplierStatementLoadFailed || supplierStatementLoadDenied ? "غير متاح" : "—";
-    private string SupplierStatementCountText => supplierStatementLoaded
-        ? statement.Count.ToString()
-        : isLoadingSupplierStatement ? "…"
-        : supplierStatementLoadFailed || supplierStatementLoadDenied ? "!" : "—";
+    private string SupplierStatementCountText => supplierStatementCount?.ToString() ?? "—";
+
+    private void OnSupplierStatementLoaded(PartyStatementDto? loaded)
+        => supplierStatementCount = loaded?.Lines.Count;
 
     protected override async Task OnInitializedAsync()
     {
@@ -702,7 +664,6 @@ else
                 {
                     await LoadSupplierContactsAsync();
                     await LoadSupplierItemsAsync();
-                    await LoadSupplierStatementAsync();
                     await LoadAuditInfo();
                 }
             }
@@ -814,7 +775,6 @@ else
         {
             await LoadSupplierContactsAsync();
             await LoadSupplierItemsAsync();
-            await LoadSupplierStatementAsync();
             await LoadAuditInfo();
         }
         catch (Exception ex)
@@ -891,13 +851,7 @@ else
         supplierItemsLoadDenied = false;
         supplierItemsLoadError = string.Empty;
         supplierItems = new();
-        supplierStatementLoadVersion++;
-        isLoadingSupplierStatement = false;
-        supplierStatementLoaded = false;
-        supplierStatementLoadFailed = false;
-        supplierStatementLoadDenied = false;
-        supplierStatementLoadError = string.Empty;
-        statement = new();
+        supplierStatementCount = null;
         createdByName = string.Empty;
         createdDate = string.Empty;
         modifiedByName = string.Empty;
@@ -1043,65 +997,6 @@ else
         modifiedByName = string.Empty;
         modifiedDate = string.Empty;
     }
-    private async Task RetryLoadSupplierStatementAsync()
-    {
-        if (isLoadingSupplierStatement) return;
-        await LoadSupplierStatementAsync();
-    }
-
-    private async Task LoadSupplierStatementAsync()
-    {
-        var supplierId = SupplierId;
-        if (supplierId <= 0)
-        {
-            statement = new();
-            supplierStatementLoaded = true;
-            supplierStatementLoadFailed = false;
-            supplierStatementLoadDenied = false;
-            supplierStatementLoadError = string.Empty;
-            return;
-        }
-
-        var requestVersion = ++supplierStatementLoadVersion;
-        isLoadingSupplierStatement = true;
-        supplierStatementLoadFailed = false;
-        supplierStatementLoadDenied = false;
-        supplierStatementLoadError = string.Empty;
-        StateHasChanged();
-        try
-        {
-            var loadedStatement = await SupService.GetStatementAsync(supplierId);
-            if (requestVersion != supplierStatementLoadVersion || SupplierId != supplierId) return;
-
-            statement = loadedStatement ?? new List<SupplierStatementDto>();
-            supplierStatementLoaded = true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            if (requestVersion != supplierStatementLoadVersion || SupplierId != supplierId) return;
-
-            statement = new();
-            supplierStatementLoaded = false;
-            supplierStatementLoadDenied = true;
-            supplierStatementLoadError = "ليس لديك صلاحية قراءة كشف حساب المورد.";
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "Failed to load supplier statement for supplier {SupplierID}.", supplierId);
-            if (requestVersion != supplierStatementLoadVersion || SupplierId != supplierId) return;
-
-            supplierStatementLoadFailed = true;
-            supplierStatementLoadError = supplierStatementLoaded
-                ? "تعذر تحديث كشف حساب المورد؛ ما زالت آخر نتيجة ناجحة معروضة."
-                : "تعذر تحميل كشف حساب المورد. يرجى إعادة المحاولة.";
-        }
-        finally
-        {
-            if (requestVersion == supplierStatementLoadVersion && SupplierId == supplierId)
-                isLoadingSupplierStatement = false;
-        }
-    }
-
     private async Task RetryLoadSupplierItemsAsync()
     {
         if (isLoadingSupplierItems) return;

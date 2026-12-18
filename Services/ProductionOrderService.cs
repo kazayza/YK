@@ -1123,8 +1123,8 @@ WHERE bd.BOMID=@BOMID AND bd.BOMDetailID IN @SelectedIDs
             var itemIdExpression = selectedSubstituteIDs.Length == 0
                 ? "bd.ItemID"
                 : "CASE WHEN bd.BOMDetailID IN @SelectedSubstituteIDs THEN bd.SubstituteItemID ELSE bd.ItemID END";
-            const string sourceCostExpression = "ISNULL(i.AverageCost, ISNULL(i.LastPurchasePrice, ISNULL(i.StandardCost, 0)))";
-            const string substituteCostExpression = "ISNULL(substituteItem.AverageCost, ISNULL(substituteItem.LastPurchasePrice, ISNULL(substituteItem.StandardCost, 0)))";
+            const string sourceCostExpression = "CASE WHEN ISNULL(i.LastPurchasePrice,0)>0 THEN i.LastPurchasePrice WHEN ISNULL(i.AverageCost,0)>0 THEN i.AverageCost ELSE ISNULL(i.StandardCost,0) END";
+            const string substituteCostExpression = "CASE WHEN ISNULL(substituteItem.LastPurchasePrice,0)>0 THEN substituteItem.LastPurchasePrice WHEN ISNULL(substituteItem.AverageCost,0)>0 THEN substituteItem.AverageCost ELSE ISNULL(substituteItem.StandardCost,0) END";
             var itemCostExpression = selectedSubstituteIDs.Length == 0
                 ? sourceCostExpression
                 : $"CASE WHEN bd.BOMDetailID IN @SelectedSubstituteIDs THEN {substituteCostExpression} ELSE {sourceCostExpression} END";

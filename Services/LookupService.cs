@@ -402,6 +402,7 @@ namespace YKCoatings.Services
             await RequireLookupPermissionAsync(
                 "ليس لديك صلاحية استخدام بيانات الاختيار المطلوبة لهذه العملية.",
                 ViewOnly("SCR_SO"),
+                ViewOnly("SCR_QUOT"),
                 ViewOnly("SCR_SINV"));
 
             using var connection = CreateConnection();
@@ -428,6 +429,70 @@ namespace YKCoatings.Services
                         ) defaultPrice
                         WHERE c.CustomerID=@ID";
             return await connection.QueryFirstOrDefaultAsync<CustomerQuickInfoDto>(sql, new { ID = customerId });
+        }
+
+        // سعر الصنف من قائمة أسعار محددة: يختار السطر النشط الساري في التاريخ
+        // والواقع في شريحة الكمية، ويفضل الشريحة الأضيق عند التعدد.
+        // يُطبق خصم سطر القائمة، ولا ينزل السعر عن أقل سعر بيع إن وُجد.
+        // يعيد null عند عدم وجود سعر مطابق ليتولى المستدعي البديل.
+        public async Task<decimal?> GetItemPriceFromListAsync(int itemId, int? priceListId, decimal quantity, DateTime? date = null)
+        {
+            if (itemId <= 0 || !priceListId.HasValue || priceListId.Value <= 0)
+                return null;
+
+            await RequireLookupPermissionAsync(
+                "ليس لديك صلاحية استخدام بيانات الاختيار المطلوبة لهذه العملية.",
+                ViewOnly("SCR_SO"),
+                ViewOnly("SCR_QUOT"),
+                ViewOnly("SCR_SINV"));
+
+            var effectiveQty = quantity > 0 ? quantity : 1m;
+            var effectiveDate = (date ?? DateTime.Today).Date;
+
+            using var connection = CreateConnection();
+            var sql = @"SELECT TOP (1)
+                               d.UnitPrice,
+                               ISNULL(d.DiscountPercent, 0) AS DiscountPercent,
+                               ISNULL(d.MinSellingPrice, 0) AS MinSellingPrice
+                        FROM dbo.PriceListDetails d
+                        INNER JOIN dbo.PriceLists pl
+                            ON pl.PriceListID = d.PriceListID AND ISNULL(pl.IsActive, 0) <> 0
+                        WHERE d.PriceListID = @PriceListID
+                          AND d.ItemID = @ItemID
+                          AND ISNULL(d.IsActive, 0) <> 0
+                          AND d.UnitPrice > 0
+                          AND (d.StartDate IS NULL OR d.StartDate <= @Date)
+                          AND (d.EndDate IS NULL OR d.EndDate >= @Date)
+                          AND (d.MinQty IS NULL OR d.MinQty <= @Qty)
+                          AND (d.MaxQty IS NULL OR d.MaxQty >= @Qty)
+                        ORDER BY
+                            CASE WHEN d.MaxQty IS NULL THEN 1 ELSE 0 END,
+                            (ISNULL(d.MaxQty, 999999999) - ISNULL(d.MinQty, 0)) ASC,
+                            ISNULL(d.MinQty, 0) DESC,
+                            d.PriceDetailID DESC";
+            var row = await connection.QueryFirstOrDefaultAsync<PriceListPriceRow>(sql, new
+            {
+                PriceListID = priceListId.Value,
+                ItemID = itemId,
+                Qty = effectiveQty,
+                Date = effectiveDate
+            });
+            if (row == null || row.UnitPrice <= 0)
+                return null;
+
+            var price = row.UnitPrice;
+            if (row.DiscountPercent > 0)
+                price = Math.Round(price * (1m - row.DiscountPercent / 100m), 4, MidpointRounding.AwayFromZero);
+            if (row.MinSellingPrice > 0 && price < row.MinSellingPrice)
+                price = row.MinSellingPrice;
+            return price > 0 ? price : null;
+        }
+
+        private class PriceListPriceRow
+        {
+            public decimal UnitPrice { get; set; }
+            public decimal DiscountPercent { get; set; }
+            public decimal MinSellingPrice { get; set; }
         }
 
         public async Task<List<LookupDto>> GetCashBoxesLookupAsync()

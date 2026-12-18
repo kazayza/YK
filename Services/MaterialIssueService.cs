@@ -15,7 +15,9 @@ namespace YKCoatings.Services
             public int IssueID { get; set; }
             public string IssueNumber { get; set; } = "";
             public int IssueStatus { get; set; }
-            public int ProductionOrderID { get; set; }
+            public int? ProductionOrderID { get; set; }
+            public int? DepartmentID { get; set; }
+            public int? CostCenterID { get; set; }
             public int WarehouseID { get; set; }
             public int IssueType { get; set; }
             public int? CreatedBy { get; set; }
@@ -87,9 +89,13 @@ SELECT
     n.IssueID AS MaterialIssueID,
     n.IssueNumber,
     n.IssueDate,
-    n.ProductionOrderID,
-    po.OrderNumber,
-    i.ItemNameAr AS ProductName,
+    ISNULL(n.ProductionOrderID, 0) AS ProductionOrderID,
+    ISNULL(po.OrderNumber, N'صرف مستقل') AS OrderNumber,
+    ISNULL(i.ItemNameAr, ISNULL(dep.DepartmentNameAr, ISNULL(cc.CostCenterNameAr, N''))) AS ProductName,
+    n.DepartmentID,
+    ISNULL(dep.DepartmentNameAr, N'') AS DepartmentName,
+    n.CostCenterID,
+    ISNULL(cc.CostCenterNameAr, N'') AS CostCenterName,
     n.WarehouseID AS SourceWarehouseID,
     w.WarehouseNameAr AS WarehouseName,
     n.IssueStatus,
@@ -103,8 +109,10 @@ SELECT
     ISNULL(ag.TotalCost, 0) AS TotalCost,
     ISNULL(uc.FullName, N'') AS CreatedByName
 FROM dbo.MaterialIssueNotes n
-INNER JOIN dbo.ProductionOrders po ON n.ProductionOrderID = po.ProductionOrderID
-INNER JOIN dbo.Items i ON po.ProductItemID = i.ItemID
+LEFT JOIN dbo.ProductionOrders po ON n.ProductionOrderID = po.ProductionOrderID
+LEFT JOIN dbo.Items i ON po.ProductItemID = i.ItemID
+LEFT JOIN dbo.Departments dep ON n.DepartmentID = dep.DepartmentID
+LEFT JOIN dbo.CostCenters cc ON n.CostCenterID = cc.CostCenterID
 INNER JOIN dbo.Warehouses w ON n.WarehouseID = w.WarehouseID
 LEFT JOIN dbo.SystemUsers uc ON n.CreatedBy = uc.UserID
 LEFT JOIN (
@@ -124,7 +132,9 @@ WHERE 1 = 1
         @Search IS NULL OR @Search = N'' OR
         n.IssueNumber LIKE N'%' + @Search + N'%' OR
         po.OrderNumber LIKE N'%' + @Search + N'%' OR
-        i.ItemNameAr LIKE N'%' + @Search + N'%'
+        i.ItemNameAr LIKE N'%' + @Search + N'%' OR
+        dep.DepartmentNameAr LIKE N'%' + @Search + N'%' OR
+        cc.CostCenterNameAr LIKE N'%' + @Search + N'%'
     )
 ORDER BY n.IssueDate DESC, n.IssueID DESC";
 
@@ -153,9 +163,13 @@ SELECT
     n.IssueID AS MaterialIssueID,
     n.IssueNumber,
     n.IssueDate,
-    n.ProductionOrderID,
-    po.OrderNumber,
-    i.ItemNameAr AS ProductName,
+    ISNULL(n.ProductionOrderID, 0) AS ProductionOrderID,
+    ISNULL(po.OrderNumber, N'صرف مستقل') AS OrderNumber,
+    ISNULL(i.ItemNameAr, ISNULL(dep.DepartmentNameAr, ISNULL(cc.CostCenterNameAr, N''))) AS ProductName,
+    n.DepartmentID,
+    ISNULL(dep.DepartmentNameAr, N'') AS DepartmentName,
+    n.CostCenterID,
+    ISNULL(cc.CostCenterNameAr, N'') AS CostCenterName,
     n.WarehouseID AS SourceWarehouseID,
     w.WarehouseNameAr AS WarehouseName,
     n.IssueStatus,
@@ -169,8 +183,10 @@ SELECT
     ISNULL(ag.TotalQty, 0) AS TotalQty,
     ISNULL(ag.TotalCost, 0) AS TotalCost
 FROM dbo.MaterialIssueNotes n
-INNER JOIN dbo.ProductionOrders po ON n.ProductionOrderID = po.ProductionOrderID
-INNER JOIN dbo.Items i ON po.ProductItemID = i.ItemID
+LEFT JOIN dbo.ProductionOrders po ON n.ProductionOrderID = po.ProductionOrderID
+LEFT JOIN dbo.Items i ON po.ProductItemID = i.ItemID
+LEFT JOIN dbo.Departments dep ON n.DepartmentID = dep.DepartmentID
+LEFT JOIN dbo.CostCenters cc ON n.CostCenterID = cc.CostCenterID
 INNER JOIN dbo.Warehouses w ON n.WarehouseID = w.WarehouseID
 LEFT JOIN (
     SELECT
@@ -207,11 +223,18 @@ SELECT
     d.UnitID,
     u.UnitNameAr AS UnitName,
     CASE WHEN ISNULL(pom.MaterialType, 0) = 1 AND i.ItemType = 4 THEN 3
-         ELSE ISNULL(pom.MaterialType, 0) END AS MaterialType,
+         WHEN pom.MaterialType IS NOT NULL THEN pom.MaterialType
+         WHEN i.ItemType = 1 THEN 1
+         WHEN i.ItemType = 2 THEN 2
+         WHEN i.ItemType IN (3, 4) THEN 3
+         ELSE 0 END AS MaterialType,
     CASE
         WHEN ISNULL(pom.MaterialType, 0) = 1 AND i.ItemType = 4 THEN N'منتج تام'
         WHEN ISNULL(pom.MaterialType, 0) = 1 THEN N'مادة خام'
         WHEN ISNULL(pom.MaterialType, 0) = 2 THEN N'مادة تعبئة'
+        WHEN pom.MaterialType IS NULL AND i.ItemType = 1 THEN N'مادة خام'
+        WHEN pom.MaterialType IS NULL AND i.ItemType = 2 THEN N'مادة تعبئة'
+        WHEN pom.MaterialType IS NULL AND i.ItemType IN (3, 4) THEN N'منتج تام'
         ELSE N'غير معروف'
     END AS MaterialTypeName,
     ISNULL(pom.RequiredQty, d.IssuedQty) AS RequiredQty,
@@ -334,21 +357,25 @@ ORDER BY IssueID DESC",
 
             try
             {
-                await ValidateIssueDraftAsync(
-                    connection, transaction, header.ProductionOrderID, header.SourceWarehouseID, details,
-                    requireSingleDraft: true);
+                var isStandalone = header.ProductionOrderID <= 0;
+                if (isStandalone)
+                    await ValidateStandaloneDraftAsync(connection, transaction, header, details);
+                else
+                    await ValidateIssueDraftAsync(
+                        connection, transaction, header.ProductionOrderID, header.SourceWarehouseID, details,
+                        requireSingleDraft: true);
                 var issueNumber = await GenerateIssueNumberAsync(connection, transaction);
 
                 var sql = @"
 INSERT INTO dbo.MaterialIssueNotes
 (
-    IssueNumber, IssueDate, ProductionOrderID, WarehouseID,
+    IssueNumber, IssueDate, ProductionOrderID, DepartmentID, CostCenterID, WarehouseID,
     IssueType, IssueStatus, IssuedBy, ReceivedBy,
     Notes, CreatedBy, CreatedDate
 )
 VALUES
 (
-    @IssueNumber, @IssueDate, @ProductionOrderID, @WarehouseID,
+    @IssueNumber, @IssueDate, @ProductionOrderID, @DepartmentID, @CostCenterID, @WarehouseID,
     @IssueType, 1, NULLIF(@IssuedBy, 0), NULLIF(@ReceivedBy, 0),
     @Notes, @UserID, GETDATE()
 );
@@ -358,9 +385,11 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                 {
                     IssueNumber = issueNumber,
                     header.IssueDate,
-                    header.ProductionOrderID,
+                    ProductionOrderID = isStandalone ? (int?)null : header.ProductionOrderID,
+                    DepartmentID = isStandalone ? header.DepartmentID : null,
+                    CostCenterID = isStandalone ? header.CostCenterID : null,
                     WarehouseID = header.SourceWarehouseID,
-                    header.IssueType,
+                    IssueType = isStandalone ? 3 : header.IssueType,
                     header.IssuedBy,
                     header.ReceivedBy,
                     header.Notes,
@@ -371,7 +400,9 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                 await _notification.CreateForPermissionHoldersAsync(
                     connection, transaction, notificationType: 1,
                     title: $"إذن صرف بانتظار الاعتماد #{issueNumber}",
-                    message: $"تم إنشاء إذن صرف مكونات التصنيع رقم {issueNumber} ويحتاج إلى مراجعة",
+                    message: isStandalone
+                        ? $"تم إنشاء إذن صرف مستقل رقم {issueNumber} ويحتاج إلى مراجعة"
+                        : $"تم إنشاء إذن صرف مكونات التصنيع رقم {issueNumber} ويحتاج إلى مراجعة",
                     priority: 2, permissionModuleCode: "SCR_MATISS",
                     requiredPermission: ModulePermissionRequirement.Approve,
                     relatedModule: "SCR_MATISS", relatedRecordId: newId, createdBy: userId);
@@ -384,7 +415,9 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                     tableName: "MaterialIssueNotes",
                     recordId: newId.ToString(),
                     moduleName: "SCR_MATISS",
-                    description: $"إنشاء إذن صرف مكونات تصنيع: {issueNumber}"
+                    description: isStandalone
+                        ? $"إنشاء إذن صرف مستقل: {issueNumber}"
+                        : $"إنشاء إذن صرف مكونات تصنيع: {issueNumber}"
                 );
 
                 return newId;
@@ -414,7 +447,7 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
             try
             {
                 var current = await connection.QueryFirstOrDefaultAsync<IssueApproveHeadDto>(
-                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,WarehouseID,IssueType,CreatedBy
+                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
                       FROM dbo.MaterialIssueNotes WITH (UPDLOCK,HOLDLOCK)
                       WHERE IssueID=@IssueID",
                     new { IssueID = header.MaterialIssueID }, transaction);
@@ -423,15 +456,23 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                     throw new InvalidOperationException("إذن الصرف غير موجود");
                 if (current.IssueStatus != 1)
                     throw new InvalidOperationException("لا يمكن تعديل إذن صرف غير مسودة");
-                if (header.ProductionOrderID != current.ProductionOrderID)
+                var isStandalone = !current.ProductionOrderID.HasValue;
+                if (isStandalone != (header.ProductionOrderID <= 0))
+                    throw new InvalidOperationException("لا يمكن تغيير نوع إذن قائم بين صرف بأمر تصنيع وصرف مستقل");
+                if (!isStandalone && header.ProductionOrderID != current.ProductionOrderID!.Value)
                     throw new InvalidOperationException("لا يمكن تغيير أمر التصنيع المرتبط بإذن قائم");
 
-                await ValidateIssueDraftAsync(
-                    connection, transaction, current.ProductionOrderID, header.SourceWarehouseID, details);
+                if (isStandalone)
+                    await ValidateStandaloneDraftAsync(connection, transaction, header, details);
+                else
+                    await ValidateIssueDraftAsync(
+                        connection, transaction, current.ProductionOrderID!.Value, header.SourceWarehouseID, details);
 
                 var changed = await connection.ExecuteAsync(@"
 UPDATE dbo.MaterialIssueNotes SET
     IssueDate = @IssueDate,
+    DepartmentID = @DepartmentID,
+    CostCenterID = @CostCenterID,
     WarehouseID = @WarehouseID,
     IssueType = @IssueType,
     IssuedBy = NULLIF(@IssuedBy, 0),
@@ -444,8 +485,10 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                     {
                         IssueID = header.MaterialIssueID,
                         header.IssueDate,
+                        DepartmentID = isStandalone ? header.DepartmentID : current.DepartmentID,
+                        CostCenterID = isStandalone ? header.CostCenterID : current.CostCenterID,
                         WarehouseID = header.SourceWarehouseID,
-                        header.IssueType,
+                        IssueType = isStandalone ? 3 : header.IssueType,
                         header.IssuedBy,
                         header.ReceivedBy,
                         header.Notes,
@@ -492,7 +535,7 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
             try
             {
                 approvedIssue = await connection.QueryFirstOrDefaultAsync<IssueApproveHeadDto>(
-                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,WarehouseID,IssueType,CreatedBy
+                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
                       FROM dbo.MaterialIssueNotes WITH (UPDLOCK,HOLDLOCK)
                       WHERE IssueID=@ID",
                     new { ID = issueId }, transaction);
@@ -500,6 +543,7 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                     return (false, "إذن الصرف غير موجود");
                 if (approvedIssue.IssueStatus != 1)
                     return (false, "لا يمكن اعتماد إذن غير مسودة");
+                var isStandalone = !approvedIssue.ProductionOrderID.HasValue;
 
                 var approverEmployeeId = await connection.ExecuteScalarAsync<int?>(
                     "SELECT EmployeeID FROM dbo.SystemUsers WITH (UPDLOCK,HOLDLOCK) WHERE UserID=@UserID",
@@ -507,13 +551,16 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 if (!approverEmployeeId.HasValue || approverEmployeeId.Value <= 0)
                     return (false, "لا يمكن اعتماد إذن الصرف لأن المستخدم الحالي غير مرتبط بموظف.");
 
-                var orderStatus = await connection.ExecuteScalarAsync<int?>(
-                    @"SELECT OrderStatus
-                      FROM dbo.ProductionOrders WITH (UPDLOCK,HOLDLOCK)
-                      WHERE ProductionOrderID=@ProductionOrderID",
-                    new { approvedIssue.ProductionOrderID }, transaction);
-                if (!orderStatus.HasValue || orderStatus.Value is < 2 or > 4)
-                    return (false, "لا يمكن صرف مواد لأمر تصنيع غير نشط أو ملغى");
+                if (!isStandalone)
+                {
+                    var orderStatus = await connection.ExecuteScalarAsync<int?>(
+                        @"SELECT OrderStatus
+                          FROM dbo.ProductionOrders WITH (UPDLOCK,HOLDLOCK)
+                          WHERE ProductionOrderID=@ProductionOrderID",
+                        new { approvedIssue.ProductionOrderID }, transaction);
+                    if (!orderStatus.HasValue || orderStatus.Value is < 2 or > 4)
+                        return (false, "لا يمكن صرف مواد لأمر تصنيع غير نشط أو ملغى");
+                }
 
                 var warehouseIsActive = await connection.ExecuteScalarAsync<int>(
                     @"SELECT COUNT(*) FROM dbo.Warehouses WITH (UPDLOCK,HOLDLOCK)
@@ -548,11 +595,13 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
 
                 foreach (var detail in details)
                 {
-                    if (detail.IssuedQty <= 0 || !detail.POMaterialID.HasValue)
+                    if (detail.IssuedQty <= 0 || (!isStandalone && !detail.POMaterialID.HasValue))
                         return (false, $"سطر الصرف {detail.LineNumber} غير صالح أو غير مرتبط بمادة أمر التصنيع");
                 }
 
-                foreach (var group in details.GroupBy(x => x.POMaterialID!.Value))
+                foreach (var group in isStandalone
+                    ? Enumerable.Empty<IGrouping<int, IssueApproveDetailDto>>()
+                    : details.GroupBy(x => x.POMaterialID!.Value))
                 {
                     var material = await connection.QueryFirstOrDefaultAsync<POMaterialIssueState>(
                         @"SELECT POMaterialID,ProductionOrderID,ItemID,UnitID,RequiredQty,
@@ -571,7 +620,9 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 // Allocation, batch balances, inventory balance and cost ledger are one transaction.
                 await PostIssueStockFifoAsync(connection, transaction, approvedIssue, userId, details);
 
-                foreach (var group in details.GroupBy(x => x.POMaterialID!.Value))
+                foreach (var group in isStandalone
+                    ? Enumerable.Empty<IGrouping<int, IssueApproveDetailDto>>()
+                    : details.GroupBy(x => x.POMaterialID!.Value))
                 {
                     var first = group.First();
                     var quantity = group.Sum(x => x.IssuedQty);
@@ -613,6 +664,8 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 // The order has exact FIFO issue costs, but the schema has no link from an issue
                 // line to a production batch. Store the order-level issued cost only when no
                 // returned quantity exists; never spread it over batches or load it onto rejects.
+                if (!isStandalone)
+                {
                 var hasMaterialReturns = await connection.ExecuteScalarAsync<int>(
                     @"SELECT COUNT(*) FROM dbo.ProductionOrderMaterials WITH (UPDLOCK,HOLDLOCK)
                       WHERE ProductionOrderID=@ProductionOrderID AND ISNULL(ReturnedQty,0)>0",
@@ -655,13 +708,16 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                         relatedModule: "SCR_BATCH", relatedRecordId: 0, createdBy: userId,
                         excludeUserId: userId);
                 }
+                }
 
                 if (approvedIssue.CreatedBy.HasValue)
                 {
                     await _notification.CreateForAuthorizedUserAsync(
                         connection, transaction, notificationType: 3,
                         title: $"اعتماد إذن صرف #{approvedIssue.IssueNumber}",
-                        message: $"تم اعتماد إذن صرف مكونات التصنيع رقم {approvedIssue.IssueNumber}",
+                        message: isStandalone
+                            ? $"تم اعتماد إذن صرف مستقل رقم {approvedIssue.IssueNumber}"
+                            : $"تم اعتماد إذن صرف مكونات التصنيع رقم {approvedIssue.IssueNumber}",
                         priority: 2, targetUserId: approvedIssue.CreatedBy.Value,
                         permissionModuleCode: "SCR_MATISS", relatedModule: "SCR_MATISS",
                         relatedRecordId: issueId, createdBy: userId);
@@ -676,10 +732,22 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 var issueDate = await connection.ExecuteScalarAsync<DateTime>(
                     "SELECT IssueDate FROM dbo.MaterialIssueNotes WHERE IssueID=@IssueID",
                     new { IssueID = issueId }, transaction);
-                await PostManufacturingJournalIfConfiguredAsync(
-                    connection, transaction, "MFGISSUE", issueId, approvedIssue.IssueNumber,
-                    issueDate, $"صرف مواد لأمر تصنيع — إذن صرف {approvedIssue.IssueNumber}",
-                    debitIsWip: true, amount: issueCost, userId: userId);
+                if (isStandalone)
+                {
+                    await PostManufacturingJournalIfConfiguredAsync(
+                        connection, transaction, "MFGEXP", issueId, approvedIssue.IssueNumber,
+                        issueDate, $"صرف مستقل — إذن صرف {approvedIssue.IssueNumber}",
+                        debitIsWip: false, amount: issueCost, userId: userId,
+                        isStandaloneIssue: true,
+                        standaloneCostCenterId: approvedIssue.CostCenterID);
+                }
+                else
+                {
+                    await PostManufacturingJournalIfConfiguredAsync(
+                        connection, transaction, "MFGISSUE", issueId, approvedIssue.IssueNumber,
+                        issueDate, $"صرف مواد لأمر تصنيع — إذن صرف {approvedIssue.IssueNumber}",
+                        debitIsWip: true, amount: issueCost, userId: userId);
+                }
 
                 transaction.Commit();
             }
@@ -708,7 +776,8 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
         private async Task PostManufacturingJournalIfConfiguredAsync(
             IDbConnection connection, IDbTransaction transaction,
             string sourceDocType, int sourceDocId, string sourceDocNumber,
-            DateTime journalDate, string description, bool debitIsWip, decimal amount, int userId)
+            DateTime journalDate, string description, bool debitIsWip, decimal amount, int userId,
+            bool isStandaloneIssue = false, int? standaloneCostCenterId = null)
         {
             if (amount <= 0) return;
             var wipCode = (await connection.QueryFirstOrDefaultAsync<string>(
@@ -717,12 +786,32 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
             var inventoryCode = (await connection.QueryFirstOrDefaultAsync<string>(
                 "SELECT SettingValue FROM dbo.SystemSettings WITH (UPDLOCK,HOLDLOCK) WHERE SettingKey='MfgMaterialsInventoryAccountCode'",
                 null, transaction))?.Trim();
-            if (string.IsNullOrWhiteSpace(wipCode) && string.IsNullOrWhiteSpace(inventoryCode))
-                return; // المحاسبة الصناعية غير مهيأة بعد؛ يستمر المسار المخزني كما هو دون قيد.
-            if (string.IsNullOrWhiteSpace(wipCode) || string.IsNullOrWhiteSpace(inventoryCode))
-                throw new InvalidOperationException("تهيئة حسابات التصنيع ناقصة: املأ الإعدادين MfgWipAccountCode وMfgMaterialsInventoryAccountCode معًا في شاشة الإعدادات (مجموعة التصنيع) أو أفرغهما معًا.");
+            var expenseCode = isStandaloneIssue
+                ? (await connection.QueryFirstOrDefaultAsync<string>(
+                    "SELECT SettingValue FROM dbo.SystemSettings WITH (UPDLOCK,HOLDLOCK) WHERE SettingKey='MfgConsumptionExpenseAccountCode'",
+                    null, transaction))?.Trim()
+                : null;
 
-            async Task<int> ResolveAccountAsync(string code, string label)
+            if (isStandaloneIssue)
+            {
+                // الصرف المستقل: مدين مصروف/تكلفة الاستهلاك، دائن مخزون المواد.
+                if (string.IsNullOrWhiteSpace(expenseCode) && string.IsNullOrWhiteSpace(inventoryCode))
+                    return; // المحاسبة الصناعية غير مهيأة بعد؛ يستمر المسار المخزني كما هو دون قيد.
+                if (string.IsNullOrWhiteSpace(expenseCode))
+                    throw new InvalidOperationException("حساب مخزون المواد مهيأ لكن حساب مصروف استهلاك الصرف المستقل غير مهيأ: املأ الإعداد MfgConsumptionExpenseAccountCode في شاشة الإعدادات (مجموعة التصنيع) بكود حساب تكلفة (5) أو مصروفات (6) تفصيلي نشط قبل اعتماد صرف مستقل.");
+                if (string.IsNullOrWhiteSpace(inventoryCode))
+                    throw new InvalidOperationException("تهيئة حسابات التصنيع ناقصة: املأ الإعدادين MfgConsumptionExpenseAccountCode وMfgMaterialsInventoryAccountCode معًا في شاشة الإعدادات (مجموعة التصنيع) أو أفرغهما معًا.");
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(wipCode) && string.IsNullOrWhiteSpace(inventoryCode))
+                    return; // المحاسبة الصناعية غير مهيأة بعد؛ يستمر المسار المخزني كما هو دون قيد.
+                if (string.IsNullOrWhiteSpace(wipCode) || string.IsNullOrWhiteSpace(inventoryCode))
+                    throw new InvalidOperationException("تهيئة حسابات التصنيع ناقصة: املأ الإعدادين MfgWipAccountCode وMfgMaterialsInventoryAccountCode معًا في شاشة الإعدادات (مجموعة التصنيع) أو أفرغهما معًا.");
+            }
+
+            async Task<(int AccountID, bool CostCenterRequired)> ResolveAccountAsync(
+                string code, string label, params int[] allowedTypes)
             {
                 var account = await connection.QueryFirstOrDefaultAsync<(
                     int AccountID, int AccountType, bool IsDetail, bool IsActive, bool CostCenterRequired)>(
@@ -734,15 +823,37 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                     new { Code = code }, transaction);
                 if (account.AccountID <= 0)
                     throw new InvalidOperationException($"حساب {label} {code} المثبت في الإعدادات غير موجود في دليل الحسابات.");
-                if (!account.IsActive || !account.IsDetail || account.AccountType != 1 || account.CostCenterRequired)
-                    throw new InvalidOperationException($"حساب {label} {code} يجب أن يكون حساب أصول (النوع 1) تفصيليًا نشطًا لا يتطلب مركز تكلفة.");
-                return account.AccountID;
+                if (!account.IsActive || !account.IsDetail || !allowedTypes.Contains(account.AccountType))
+                    throw new InvalidOperationException($"حساب {label} {code} يجب أن يكون حسابًا تفصيليًا نشطًا من النوع المسموح ({string.Join(" أو ", allowedTypes)}).");
+                return (account.AccountID, account.CostCenterRequired);
             }
 
-            var wipAccountId = await ResolveAccountAsync(wipCode, "التشغيل تحت التصنيع");
-            var inventoryAccountId = await ResolveAccountAsync(inventoryCode, "المخزون");
-            if (wipAccountId == inventoryAccountId)
-                throw new InvalidOperationException("حسابا التشغيل تحت التصنيع والمخزون في الإعدادات متطابقان؛ صححهما قبل الاعتماد.");
+            int debitAccountId;
+            int creditAccountId;
+            if (isStandaloneIssue)
+            {
+                var expense = await ResolveAccountAsync(expenseCode!, "مصروف استهلاك الصرف المستقل", 5, 6);
+                var inventory = await ResolveAccountAsync(inventoryCode!, "المخزون", 1);
+                if (inventory.CostCenterRequired)
+                    throw new InvalidOperationException($"حساب المخزون {inventoryCode} يجب أن يكون حساب أصول (النوع 1) تفصيليًا نشطًا لا يتطلب مركز تكلفة.");
+                if (expense.CostCenterRequired && !standaloneCostCenterId.HasValue)
+                    throw new InvalidOperationException("حساب مصروف الاستهلاك يتطلب مركز تكلفة؛ حدد مركز تكلفة في إذن الصرف المستقل قبل الاعتماد.");
+                if (expense.AccountID == inventory.AccountID)
+                    throw new InvalidOperationException("حسابا مصروف الاستهلاك والمخزون في الإعدادات متطابقان؛ صححهما قبل الاعتماد.");
+                debitAccountId = expense.AccountID;
+                creditAccountId = inventory.AccountID;
+            }
+            else
+            {
+                var wip = await ResolveAccountAsync(wipCode!, "التشغيل تحت التصنيع", 1);
+                var inventory = await ResolveAccountAsync(inventoryCode!, "المخزون", 1);
+                if (wip.CostCenterRequired || inventory.CostCenterRequired)
+                    throw new InvalidOperationException("حسابا التشغيل تحت التصنيع والمخزون يجب أن يكونا حسابي أصول (النوع 1) تفصيليين نشطين لا يتطلبان مركز تكلفة.");
+                if (wip.AccountID == inventory.AccountID)
+                    throw new InvalidOperationException("حسابا التشغيل تحت التصنيع والمخزون في الإعدادات متطابقان؛ صححهما قبل الاعتماد.");
+                debitAccountId = debitIsWip ? wip.AccountID : inventory.AccountID;
+                creditAccountId = debitIsWip ? inventory.AccountID : wip.AccountID;
+            }
 
             var existingJournal = await connection.ExecuteScalarAsync<int>(
                 @"SELECT COUNT(*) FROM dbo.JournalEntries WITH (UPDLOCK,HOLDLOCK)
@@ -773,8 +884,6 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 "SELECT EmployeeID FROM dbo.SystemUsers WITH (UPDLOCK,HOLDLOCK) WHERE UserID=@UserID",
                 new { UserID = userId }, transaction);
 
-            var debitAccountId = debitIsWip ? wipAccountId : inventoryAccountId;
-            var creditAccountId = debitIsWip ? inventoryAccountId : wipAccountId;
             var roundedAmount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
 
             var journalId = await connection.ExecuteScalarAsync<int>(
@@ -798,8 +907,15 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                 }, transaction);
 
             await connection.ExecuteAsync(
-                "INSERT INTO dbo.JournalEntryDetails(JournalID, LineNumber, AccountID, DebitAmount, CreditAmount, Description) VALUES(@JID, 1, @AccID, @Amount, 0, @Desc)",
-                new { JID = journalId, AccID = debitAccountId, Amount = roundedAmount, Desc = description }, transaction);
+                "INSERT INTO dbo.JournalEntryDetails(JournalID, LineNumber, AccountID, DebitAmount, CreditAmount, CostCenterID, Description) VALUES(@JID, 1, @AccID, @Amount, 0, @CostCenterID, @Desc)",
+                new
+                {
+                    JID = journalId,
+                    AccID = debitAccountId,
+                    Amount = roundedAmount,
+                    CostCenterID = isStandaloneIssue ? standaloneCostCenterId : null,
+                    Desc = description
+                }, transaction);
             await connection.ExecuteAsync(
                 "INSERT INTO dbo.JournalEntryDetails(JournalID, LineNumber, AccountID, DebitAmount, CreditAmount, Description) VALUES(@JID, 2, @AccID, 0, @Amount, @Desc)",
                 new { JID = journalId, AccID = creditAccountId, Amount = roundedAmount, Desc = description }, transaction);
@@ -943,6 +1059,68 @@ ORDER BY FullNameAr";
             return (await connection.QueryAsync<ProductionLookupDto>(sql)).ToList();
         }
 
+        public async Task<List<ProductionLookupDto>> GetDepartmentsLookupAsync()
+        {
+            await _authorization.RequireCurrentUserPermissionAsync("SCR_MATISS", p => p.CanView, "لا تملك صلاحية عرض الأقسام لأذون الصرف.");
+
+            using var connection = CreateConnection();
+
+            var sql = @"
+SELECT
+    DepartmentID AS Id,
+    (DepartmentCode + N' - ' + DepartmentNameAr) AS Name
+FROM dbo.Departments
+WHERE ISNULL(IsActive, 1) = 1
+ORDER BY DepartmentNameAr";
+
+            return (await connection.QueryAsync<ProductionLookupDto>(sql)).ToList();
+        }
+
+        public async Task<List<ProductionLookupDto>> GetCostCentersLookupAsync()
+        {
+            await _authorization.RequireCurrentUserPermissionAsync("SCR_MATISS", p => p.CanView, "لا تملك صلاحية عرض مراكز التكلفة لأذون الصرف.");
+
+            using var connection = CreateConnection();
+
+            var sql = @"
+SELECT
+    CostCenterID AS Id,
+    (CostCenterCode + N' - ' + CostCenterNameAr) AS Name
+FROM dbo.CostCenters
+WHERE ISNULL(IsActive, 1) = 1
+ORDER BY CostCenterNameAr";
+
+            return (await connection.QueryAsync<ProductionLookupDto>(sql)).ToList();
+        }
+
+        public async Task<List<StandaloneIssueItemDto>> GetStandaloneItemsLookupAsync()
+        {
+            await _authorization.RequireCurrentUserPermissionAsync("SCR_MATISS", p => p.CanView, "لا تملك صلاحية عرض الأصناف لأذون الصرف.");
+
+            using var connection = CreateConnection();
+
+            var sql = @"
+SELECT
+    i.ItemID,
+    i.ItemCode,
+    i.ItemNameAr AS ItemName,
+    i.ItemType,
+    i.PrimaryUnitID AS UnitID,
+    u.UnitNameAr AS UnitName,
+    CASE
+        WHEN ISNULL(i.LastPurchasePrice, 0) > 0 THEN i.LastPurchasePrice
+        WHEN ISNULL(i.AverageCost, 0) > 0 THEN i.AverageCost
+        ELSE ISNULL(i.StandardCost, 0)
+    END AS UnitCost
+FROM dbo.Items i
+INNER JOIN dbo.Units u ON u.UnitID = i.PrimaryUnitID
+WHERE i.IsActive = 1
+  AND i.ItemType IN (1, 2, 3, 4)
+ORDER BY i.ItemNameAr";
+
+            return (await connection.QueryAsync<StandaloneIssueItemDto>(sql)).ToList();
+        }
+
         // ==========================================
         // توليد رقم الإذن
         // ==========================================
@@ -968,6 +1146,84 @@ SELECT @NextNum;";
             {
                 throw new InvalidOperationException(
                     "تعذر توليد رقم إذن صرف الخامات (MI). لم يُنشأ رقم بديل؛ راجع إعداد التسلسل MI والإجراء المخزن.", ex);
+            }
+        }
+
+        private async Task ValidateStandaloneDraftAsync(
+            System.Data.IDbConnection connection,
+            System.Data.IDbTransaction transaction,
+            MaterialIssueEditDto header,
+            List<MaterialIssueDetailDto> details)
+        {
+            if (header.SourceWarehouseID <= 0)
+                throw new InvalidOperationException("حدد مخزن الصرف.");
+            if ((!header.DepartmentID.HasValue || header.DepartmentID.Value <= 0) &&
+                (!header.CostCenterID.HasValue || header.CostCenterID.Value <= 0))
+                throw new InvalidOperationException("حدد القسم أو مركز التكلفة للصرف المستقل.");
+            if (string.IsNullOrWhiteSpace(header.Notes))
+                throw new InvalidOperationException("اكتب سبب الصرف المستقل في خانة سبب الصرف.");
+            if (details is null || details.Count == 0 || details.Any(x => x.IssueQty <= 0))
+                throw new InvalidOperationException("أدخل كمية موجبة لمادة واحدة على الأقل.");
+
+            var activeWarehouse = await connection.ExecuteScalarAsync<int>(
+                @"SELECT COUNT(*) FROM dbo.Warehouses WITH (UPDLOCK,HOLDLOCK)
+                  WHERE WarehouseID=@WarehouseID AND IsActive=1",
+                new { WarehouseID = header.SourceWarehouseID }, transaction);
+            if (activeWarehouse != 1)
+                throw new InvalidOperationException("مخزن الصرف غير موجود أو غير نشط.");
+
+            if (header.DepartmentID.HasValue && header.DepartmentID.Value > 0)
+            {
+                var activeDepartment = await connection.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(*) FROM dbo.Departments WITH (UPDLOCK,HOLDLOCK)
+                      WHERE DepartmentID=@DepartmentID AND ISNULL(IsActive,1)=1",
+                    new { header.DepartmentID }, transaction);
+                if (activeDepartment != 1)
+                    throw new InvalidOperationException("القسم المحدد غير موجود أو غير نشط.");
+            }
+            else
+            {
+                header.DepartmentID = null;
+            }
+
+            if (header.CostCenterID.HasValue && header.CostCenterID.Value > 0)
+            {
+                var activeCostCenter = await connection.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(*) FROM dbo.CostCenters WITH (UPDLOCK,HOLDLOCK)
+                      WHERE CostCenterID=@CostCenterID AND ISNULL(IsActive,1)=1",
+                    new { header.CostCenterID }, transaction);
+                if (activeCostCenter != 1)
+                    throw new InvalidOperationException("مركز التكلفة المحدد غير موجود أو غير نشط.");
+            }
+            else
+            {
+                header.CostCenterID = null;
+            }
+
+            foreach (var detail in details)
+            {
+                if (detail.ItemID <= 0 || detail.UnitID <= 0 || detail.IssueQty <= 0)
+                    throw new InvalidOperationException("توجد بيانات صنف أو وحدة أو كمية غير صالحة في تفاصيل الإذن.");
+                detail.POMaterialID = null;
+
+                var item = await connection.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT PrimaryUnitID, SecondaryUnitID,
+                             CASE
+                                 WHEN ISNULL(LastPurchasePrice,0) > 0 THEN LastPurchasePrice
+                                 WHEN ISNULL(AverageCost,0) > 0 THEN AverageCost
+                                 ELSE ISNULL(StandardCost,0)
+                             END AS UnitCost
+                      FROM dbo.Items WITH (UPDLOCK,HOLDLOCK)
+                      WHERE ItemID=@ItemID AND IsActive=1",
+                    new { detail.ItemID }, transaction);
+                if (item is null)
+                    throw new InvalidOperationException("أحد أصناف الصرف غير موجود أو غير نشط.");
+                int primaryUnitId = item.PrimaryUnitID;
+                int? secondaryUnitId = item.SecondaryUnitID;
+                if (detail.UnitID != primaryUnitId && detail.UnitID != secondaryUnitId)
+                    throw new InvalidOperationException("وحدة سطر الصرف يجب أن تكون الوحدة الأساسية أو الثانوية للصنف.");
+                if (detail.UnitCost <= 0)
+                    detail.UnitCost = (decimal)item.UnitCost;
             }
         }
 

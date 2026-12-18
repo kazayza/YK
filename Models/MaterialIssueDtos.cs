@@ -9,9 +9,15 @@
         public string IssueNumber { get; set; } = "";
         public DateTime IssueDate { get; set; }
 
+        // صفر يعني صرفًا مستقلًا (بدون أمر تصنيع)
         public int ProductionOrderID { get; set; }
         public string OrderNumber { get; set; } = "";
         public string ProductName { get; set; } = "";
+        public int? DepartmentID { get; set; }
+        public string DepartmentName { get; set; } = "";
+        public int? CostCenterID { get; set; }
+        public string CostCenterName { get; set; } = "";
+        public bool IsStandalone => ProductionOrderID <= 0;
 
         public int SourceWarehouseID { get; set; }
         public string WarehouseName { get; set; } = "";
@@ -35,9 +41,15 @@
         public string IssueNumber { get; set; } = "";
         public DateTime IssueDate { get; set; } = DateTime.Today;
 
+        // صفر يعني صرفًا مستقلًا (بدون أمر تصنيع)
         public int ProductionOrderID { get; set; }
         public string OrderNumber { get; set; } = "";
         public string ProductName { get; set; } = "";
+        public int? DepartmentID { get; set; }
+        public string DepartmentName { get; set; } = "";
+        public int? CostCenterID { get; set; }
+        public string CostCenterName { get; set; } = "";
+        public bool IsStandalone => ProductionOrderID <= 0;
 
         public int SourceWarehouseID { get; set; }
         public string WarehouseName { get; set; } = "";
@@ -113,6 +125,20 @@
         public decimal RequiredQty { get; set; }
         public decimal AlreadyIssuedQty { get; set; }
         public decimal RemainingQty => RequiredQty - AlreadyIssuedQty;
+        public decimal UnitCost { get; set; }
+    }
+
+    // ==========================================
+    // صنف قابل للصرف المستقل (بحث وإضافة حرة)
+    // ==========================================
+    public class StandaloneIssueItemDto
+    {
+        public int ItemID { get; set; }
+        public string ItemCode { get; set; } = "";
+        public string ItemName { get; set; } = "";
+        public int ItemType { get; set; }
+        public int UnitID { get; set; }
+        public string UnitName { get; set; } = "";
         public decimal UnitCost { get; set; }
     }
 }

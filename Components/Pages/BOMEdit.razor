@@ -116,6 +116,14 @@ else
                             <i class="bi bi-copy"></i>
                             <span>نسخ كإصدار جديد</span>
                         </button>
+                        <button class="btn-act btn-ghost-act" @onclick="OpenCopyToItemDialog">
+                            <i class="bi bi-box-arrow-right"></i>
+                            <span>نسخ إلى صنف آخر</span>
+                        </button>
+                        <button class="btn-act btn-ghost-act" @onclick="OpenCopyToCategoryDialogAsync">
+                            <i class="bi bi-collection"></i>
+                            <span>نسخ إلى أصناف نفس التصنيف</span>
+                        </button>
                     }
                 </div>
             </div>
@@ -507,6 +515,7 @@ else
                                         <th class="tl">تكلفة السطر</th>
                                         <th class="tc">المرحلة</th>
                                         <th class="tc">اختياري</th>
+                                        <th>ملاحظات</th>
                                         <th class="tc">إجراءات</th>
                                     </tr>
                                 </thead>
@@ -568,6 +577,16 @@ else
                                                         <span class="bool-no"><i class="bi bi-dash-circle"></i></span>
                                                     }
                                                 </td>
+                                                <td>
+                                                    @if (!string.IsNullOrWhiteSpace(row.Notes))
+                                                    {
+                                                        <span>@row.Notes</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted">—</span>
+                                                    }
+                                                </td>
                                                 <td class="tc">
                                                     <div class="row-actions">
                                                         @if (CanEditLines && perms.CanEdit)
@@ -594,13 +613,27 @@ else
                                     else
                                     {
                                         <tr>
-                                            <td colspan="15" class="empty-row">
+                                            <td colspan="16" class="empty-row">
                                                 <i class="bi bi-inbox" style="font-size:1.5rem; display:block; margin-bottom:.5rem;"></i>
                                                 لا توجد مكونات بعد
                                             </td>
                                         </tr>
                                     }
                                 </tbody>
+                                @if (details.Any())
+                                {
+                                    <tfoot>
+                                        <tr class="total-row">
+                                            <td colspan="5" class="fw-600">إجمالي الكمية (كما أُدخلت)</td>
+                                            <td class="tc fw-600">@TotalQuantity.ToString("N4")</td>
+                                            <td colspan="3"></td>
+                                            <td class="tc fw-600">@TotalNetQuantity.ToString("N4")</td>
+                                            <td></td>
+                                            <td class="tl"><span class="cost-chip">@TotalLineCost.ToString("N2")</span></td>
+                                            <td colspan="4"></td>
+                                        </tr>
+                                    </tfoot>
+                                }
                             </table>
                         </div>
                     </div>
@@ -1724,6 +1757,83 @@ else
     }
 </style>
 
+@if (showCopyDialog)
+{
+    <div class="copy-dialog-overlay" @onclick="CloseCopyDialog">
+        <div class="copy-dialog" @onclick:stopPropagation="true">
+            <div class="copy-dialog-header">
+                <span>@(copyToCategory ? "نسخ إلى أصناف نفس التصنيف" : "نسخ التركيبة إلى صنف آخر")</span>
+                <button type="button" class="row-btn" @onclick="CloseCopyDialog" title="إغلاق">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="copy-dialog-body">
+                @if (!copyToCategory)
+                {
+                    <label class="flabel required">الصنف المستهدف</label>
+                    <select class="fselect" @bind="copyTargetItemId">
+                        <option value="0">-- اختر الصنف --</option>
+                        @foreach (var item in productLookup.Where(i => i.Id != bom.ProductItemID))
+                        {
+                            <option value="@item.Id">@item.Name</option>
+                        }
+                    </select>
+                    <p class="field-hint">ستُنسخ التركيبة كاملة (المكونات والمراحل) كمسودة بإصدار جديد للصنف المستهدف، وتُحدَّث التكاليف من الأسعار الحالية.</p>
+                }
+                else if (isLoadingCopyTargets)
+                {
+                    <p class="field-hint">جارٍ تحميل أصناف نفس التصنيف...</p>
+                }
+                else if (!copyTargets.Any())
+                {
+                    <p class="field-hint">لا توجد أصناف أخرى في نفس تصنيف هذا المنتج.</p>
+                }
+                else
+                {
+                    <p class="field-hint">ستُنسخ التركيبة كمسودة إلى الأصناف التالية. الأصناف التي لديها وصفة نشطة ستُترك دون نسخ.</p>
+                    <div class="copy-target-list">
+                        @foreach (var target in copyTargets)
+                        {
+                            <div class="copy-target-row">
+                                <span>@target.ItemCode - @target.ItemName</span>
+                                @if (target.HasActiveBOM)
+                                {
+                                    <span class="field-hint warning">ستُترك: توجد وصفة نشطة</span>
+                                }
+                                else if (target.IsComponentOfSource)
+                                {
+                                    <span class="field-hint warning">سيُترك: مكوّن داخل الوصفة</span>
+                                }
+                                else
+                                {
+                                    <span class="field-hint">سيُنسخ إليه</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="copy-dialog-actions">
+                <button type="button" class="btn-act btn-ghost-act" @onclick="CloseCopyDialog" disabled="@isCopying">إلغاء</button>
+                <button type="button" class="btn-act btn-primary-act" @onclick="ExecuteCopyAsync"
+                        disabled="@(isCopying || (!copyToCategory && copyTargetItemId <= 0) || (copyToCategory && !copyTargets.Any(t => !t.HasActiveBOM && !t.IsComponentOfSource)))">
+                    <i class="bi bi-copy"></i>
+                    <span>@(isCopying ? "جارٍ النسخ..." : "تنفيذ النسخ")</span>
+                </button>
+            </div>
+        </div>
+    </div>
+    <style>
+        .copy-dialog-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:1050;padding:16px}
+        .copy-dialog{background:#fff;border-radius:14px;width:min(560px,100%);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+        .copy-dialog-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #e5e7eb;font-weight:700}
+        .copy-dialog-body{padding:16px 18px;overflow-y:auto}
+        .copy-dialog-actions{display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid #e5e7eb}
+        .copy-target-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+        .copy-target-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border:1px solid #eef2f7;border-radius:8px}
+    </style>
+}
+
 @code {
     [Parameter] public int BOMID { get; set; }
 
@@ -2000,8 +2110,6 @@ else
             return;
         }
 
-        var dup = await BomService.IsDuplicateItemAsync(BOMID, detailModel.ItemID, detailModel.BOMDetailID);
-        if (dup) { await Alert("هذا الصنف موجود بالفعل داخل الوصفة"); return; }
 
         detailModel.BOMID = BOMID;
 
@@ -2149,6 +2257,10 @@ else
     private decimal TotalInputPercentage => details
         .Where(row => row.InputPercentage.HasValue)
         .Sum(row => row.InputPercentage.GetValueOrDefault());
+
+    private decimal TotalQuantity => details.Sum(row => row.Quantity);
+    private decimal TotalNetQuantity => details.Sum(row => row.NetQuantity);
+    private decimal TotalLineCost => details.Sum(row => row.LineCost);
 
     private bool HasIncompatiblePercentageLines => details.Any(row =>
         row.InputPercentage.HasValue &&
@@ -2400,6 +2512,90 @@ else
         var r = await BomService.CopyBOMAsync(bom.BOMID, CurrentUserId);
         await Alert(r.Message);
         if (r.Success) NavigationManager.NavigateTo($"/boms/edit/{r.NewBOMID}", true);
+    }
+
+    private bool showCopyDialog;
+    private bool copyToCategory;
+    private bool isCopying;
+    private bool isLoadingCopyTargets;
+    private int copyTargetItemId;
+    private List<BOMCopyTargetDto> copyTargets = new();
+
+    private void OpenCopyToItemDialog()
+    {
+        copyToCategory = false;
+        copyTargetItemId = 0;
+        showCopyDialog = true;
+    }
+
+    private async Task OpenCopyToCategoryDialogAsync()
+    {
+        copyToCategory = true;
+        copyTargets = new();
+        showCopyDialog = true;
+        isLoadingCopyTargets = true;
+        StateHasChanged();
+        try
+        {
+            copyTargets = await BomService.GetCategoryCopyTargetsAsync(bom.BOMID);
+        }
+        catch (Exception ex)
+        {
+            await Alert($"خطأ: {ex.Message}");
+            showCopyDialog = false;
+        }
+        finally
+        {
+            isLoadingCopyTargets = false;
+            StateHasChanged();
+        }
+    }
+
+    private void CloseCopyDialog()
+    {
+        if (!isCopying)
+            showCopyDialog = false;
+    }
+
+    private async Task ExecuteCopyAsync()
+    {
+        if (isCopying) return;
+        isCopying = true;
+        StateHasChanged();
+        try
+        {
+            if (!copyToCategory)
+            {
+                var r = await BomService.CopyBOMToItemAsync(bom.BOMID, copyTargetItemId, CurrentUserId);
+                await Alert(r.Message);
+                if (r.Success)
+                {
+                    showCopyDialog = false;
+                    NavigationManager.NavigateTo($"/boms/edit/{r.NewBOMID}", true);
+                }
+            }
+            else
+            {
+                var r = await BomService.CopyBOMToCategoryAsync(bom.BOMID, CurrentUserId);
+                var report = r.Message;
+                if (r.Result.Copied.Any())
+                    report += "\n\nنُسخ إلى:\n" + string.Join("\n", r.Result.Copied);
+                if (r.Result.Skipped.Any())
+                    report += "\n\nتُرك:\n" + string.Join("\n", r.Result.Skipped);
+                await Alert(report);
+                if (r.Success)
+                    showCopyDialog = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            await Alert($"خطأ: {ex.Message}");
+        }
+        finally
+        {
+            isCopying = false;
+            StateHasChanged();
+        }
     }
 
     private async Task UpdateCostsAsync()

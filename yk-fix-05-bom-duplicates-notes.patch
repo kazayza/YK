@@ -1,0 +1,74 @@
+diff --git a/Components/Pages/BOMEdit.razor b/Components/Pages/BOMEdit.razor
+index d945f63..7bd7295 100644
+--- a/Components/Pages/BOMEdit.razor
++++ b/Components/Pages/BOMEdit.razor
+@@ -515,6 +515,7 @@ else
+                                         <th class="tl">تكلفة السطر</th>
+                                         <th class="tc">المرحلة</th>
+                                         <th class="tc">اختياري</th>
++                                        <th>ملاحظات</th>
+                                         <th class="tc">إجراءات</th>
+                                     </tr>
+                                 </thead>
+@@ -576,6 +577,16 @@ else
+                                                         <span class="bool-no"><i class="bi bi-dash-circle"></i></span>
+                                                     }
+                                                 </td>
++                                                <td>
++                                                    @if (!string.IsNullOrWhiteSpace(row.Notes))
++                                                    {
++                                                        <span>@row.Notes</span>
++                                                    }
++                                                    else
++                                                    {
++                                                        <span class="text-muted">—</span>
++                                                    }
++                                                </td>
+                                                 <td class="tc">
+                                                     <div class="row-actions">
+                                                         @if (CanEditLines && perms.CanEdit)
+@@ -602,7 +613,7 @@ else
+                                     else
+                                     {
+                                         <tr>
+-                                            <td colspan="15" class="empty-row">
++                                            <td colspan="16" class="empty-row">
+                                                 <i class="bi bi-inbox" style="font-size:1.5rem; display:block; margin-bottom:.5rem;"></i>
+                                                 لا توجد مكونات بعد
+                                             </td>
+@@ -619,7 +630,7 @@ else
+                                             <td class="tc fw-600">@TotalNetQuantity.ToString("N4")</td>
+                                             <td></td>
+                                             <td class="tl"><span class="cost-chip">@TotalLineCost.ToString("N2")</span></td>
+-                                            <td colspan="3"></td>
++                                            <td colspan="4"></td>
+                                         </tr>
+                                     </tfoot>
+                                 }
+@@ -2099,8 +2110,6 @@ else
+             return;
+         }
+ 
+-        var dup = await BomService.IsDuplicateItemAsync(BOMID, detailModel.ItemID, detailModel.BOMDetailID);
+-        if (dup) { await Alert("هذا الصنف موجود بالفعل داخل الوصفة"); return; }
+ 
+         detailModel.BOMID = BOMID;
+ 
+diff --git a/Services/BOMService.cs b/Services/BOMService.cs
+index fe682cc..b2f1259 100644
+--- a/Services/BOMService.cs
++++ b/Services/BOMService.cs
+@@ -197,12 +197,7 @@ WHERE UnitID=@UnitID AND IsActive=1",
+             if (unitType is null)
+                 throw new InvalidOperationException("وحدة المكوّن غير موجودة أو غير نشطة.");
+ 
+-            var duplicateCount = await connection.ExecuteScalarAsync<int>(@"
+-SELECT COUNT(*) FROM dbo.BOMDetails WITH (UPDLOCK,HOLDLOCK)
+-WHERE BOMID=@BOMID AND ItemID=@ItemID AND BOMDetailID<>@ExcludeID",
+-                new { detail.BOMID, detail.ItemID, ExcludeID = excludeDetailId }, transaction);
+-            if (duplicateCount > 0)
+-                throw new InvalidOperationException("هذا الصنف موجود بالفعل داخل الوصفة.");
++            // يُسمح بتكرار نفس الصنف في أكثر من سطر (مثلًا: سطر بنسبة وسطر بكمية).
+ 
+             if (detail.InputPercentage.HasValue)
+             {

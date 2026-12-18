@@ -348,19 +348,31 @@ SELECT b.BOMID AS SourceID,
        b.BOMStatus AS SourceStatus,
        b.EffectiveFrom AS SourceDate,
        ISNULL(SUM(CASE WHEN bd.MaterialType=1 AND ci.ItemType=1
-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
+                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
+                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
+                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
+                            ELSE ISNULL(bd.UnitCost,0) END)
                        ELSE 0 END),0) AS RawMaterialCost,
        ISNULL(SUM(CASE WHEN (bd.MaterialType=3 AND ci.ItemType=4) OR (bd.MaterialType=1 AND ci.ItemType=4)
-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
+                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
+                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
+                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
+                            ELSE ISNULL(bd.UnitCost,0) END)
                        ELSE 0 END),0) AS FinishedComponentCost,
        ISNULL(SUM(CASE WHEN bd.MaterialType=2 AND ci.ItemType=2
-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
+                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
+                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
+                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
+                            ELSE ISNULL(bd.UnitCost,0) END)
                        ELSE 0 END),0) AS PackagingCost,
        ISNULL(SUM(CASE WHEN bd.MaterialType NOT IN (1,2,3)
                              OR (bd.MaterialType=1 AND ci.ItemType NOT IN (1,4))
                              OR (bd.MaterialType=2 AND ci.ItemType<>2)
                              OR (bd.MaterialType=3 AND ci.ItemType<>4)
-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
+                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
+                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
+                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
+                            ELSE ISNULL(bd.UnitCost,0) END)
                        ELSE 0 END),0) AS UnclassifiedMaterialCost
 FROM dbo.BillOfMaterials b
 INNER JOIN dbo.Items i ON i.ItemID=b.ProductItemID

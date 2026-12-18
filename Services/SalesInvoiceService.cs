@@ -13,6 +13,7 @@ namespace YKCoatings.Services
         private readonly NotificationService _notif;
         private readonly PermissionService _permissionService;
         private readonly UserSessionService _userSession;
+        private readonly SettingService _settings;
         private readonly ILogger<SalesInvoiceService> _logger;
 
         public SalesInvoiceService(
@@ -21,13 +22,31 @@ namespace YKCoatings.Services
             NotificationService notif,
             PermissionService permissionService,
             UserSessionService userSession,
+            SettingService settings,
             ILogger<SalesInvoiceService> logger) : base(configuration)
         {
             _audit = audit;
             _notif = notif;
             _permissionService = permissionService;
             _userSession = userSession;
+            _settings = settings;
             _logger = logger;
+        }
+
+        // تطبيع ضريبة رأس الفاتورة وفق إعدادات النظام: عند تعطيل الضريبة تصبح
+        // الفاتورة بدون ضريبة حتمًا، وعند التفعيل تُستبدل النسبة الصفرية بالافتراضية.
+        private async Task NormalizeHeaderTaxAsync(SalesInvoiceHeaderDto header)
+        {
+            var tax = await _settings.GetTaxSettingsAsync();
+            if (!tax.Enabled)
+            {
+                header.IsTaxable = false;
+                header.TaxRate = 0;
+            }
+            else if (header.IsTaxable && header.TaxRate <= 0)
+            {
+                header.TaxRate = tax.DefaultRate;
+            }
         }
 
         private static async Task EnsureLinkedSalesOrderLocalCurrencyAsync(
@@ -321,6 +340,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الخصم يجب أن تكون بين صفر و100.");
             if (header.TaxRate < 0 || header.TaxRate > 100)
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الضريبة يجب أن تكون بين صفر و100.");
+            await NormalizeHeaderTaxAsync(header);
             if (header.InvoiceSource == 1 || header.DeliveryID.GetValueOrDefault() > 0)
                 throw new InvalidOperationException("إنشاء فاتورة من إذن تسليم غير مدعوم بالمخطط ومسار الترحيل الحالي؛ استخدم الفاتورة المباشرة.");
 
@@ -427,7 +447,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                     header.CustomerID,
                     header.SalesOrderID,
                     header.IsTaxable,
-                    TaxRate = header.IsTaxable ? (header.TaxRate <= 0 ? 14 : header.TaxRate) : 0,
+                    TaxRate = header.IsTaxable ? header.TaxRate : 0,
                     header.PaymentTermID,
                     header.CurrencyID,
                     ExchangeRate = header.ExchangeRate <= 0 ? 1 : header.ExchangeRate,
@@ -443,7 +463,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 if (invoiceSource == 2)
                 {
                     var requestedById = selectedLines!.ToDictionary(line => line.SalesOrderDetailID);
-                    var taxRate = header.IsTaxable ? (header.TaxRate <= 0 ? 14 : header.TaxRate) : 0;
+                    var taxRate = header.IsTaxable ? header.TaxRate : 0;
                     var lineNumber = 0;
                     foreach (var orderLine in storedOrderLines)
                     {
@@ -513,6 +533,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الخصم يجب أن تكون بين صفر و100.");
             if (header.TaxRate < 0 || header.TaxRate > 100)
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الضريبة يجب أن تكون بين صفر و100.");
+            await NormalizeHeaderTaxAsync(header);
 
             using var connection = CreateConnection();
             await connection.OpenAsync();
@@ -577,7 +598,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                         header.InvoiceDate,
                         header.CustomerID,
                         header.IsTaxable,
-                        TaxRate = header.IsTaxable ? (header.TaxRate <= 0 ? 14 : header.TaxRate) : 0,
+                        TaxRate = header.IsTaxable ? header.TaxRate : 0,
                         header.PaymentTermID,
                         header.CurrencyID,
                         ExchangeRate = header.ExchangeRate <= 0 ? 1 : header.ExchangeRate,
@@ -598,7 +619,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                     new
                     {
                         InvoiceID = header.InvoiceID,
-                        TaxRate = header.IsTaxable ? (header.TaxRate <= 0 ? 14 : header.TaxRate) : 0
+                        TaxRate = header.IsTaxable ? header.TaxRate : 0
                     }, transaction);
 
                 await connection.ExecuteAsync(

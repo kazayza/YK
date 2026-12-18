@@ -12,6 +12,7 @@ namespace YKCoatings.Services
         private readonly AuditService _audit;
         private readonly NotificationService _notif;
         private readonly ModuleAuthorizationService _authorization;
+        private readonly SettingService _settings;
         private readonly ILogger<PurchaseReturnService> _logger;
 
         public PurchaseReturnService(
@@ -19,13 +20,31 @@ namespace YKCoatings.Services
             AuditService audit,
             NotificationService notif,
             ModuleAuthorizationService authorization,
+            SettingService settings,
             ILogger<PurchaseReturnService> logger)
             : base(configuration)
         {
             _audit = audit;
             _notif = notif;
             _authorization = authorization;
+            _settings = settings;
             _logger = logger;
+        }
+
+        // نسبة الضريبة الفعلية لسطر مُدخل يدويًا: صفر عند تعطيل الضريبة في
+        // إعدادات النظام، والنسبة الافتراضية من الإعدادات عند إدخال صفر مع التفعيل.
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate)
+        {
+            var tax = await _settings.GetTaxSettingsAsync();
+            if (!tax.Enabled) return 0;
+            return requestedRate <= 0 ? tax.DefaultRate : requestedRate;
+        }
+
+        // نسبة ضريبة قادمة من مستند آخر: تبقى كما هي عند التفعيل، وتصبح صفرًا عند التعطيل.
+        private async Task<decimal> ApplyTaxEnabledAsync(decimal rate)
+        {
+            var tax = await _settings.GetTaxSettingsAsync();
+            return tax.Enabled ? rate : 0;
         }
 
         private Task RequireReturnPermissionAsync(int userId, Func<ModulePermissionDto, bool> predicate, string deniedMessage) =>
@@ -240,7 +259,7 @@ namespace YKCoatings.Services
                 {
                     detail.ReturnID, detail.LineNumber, detail.ItemID, detail.UnitID,
                     detail.Quantity, detail.UnitPrice,
-                    TaxRate = detail.TaxRate <= 0 ? 14 : detail.TaxRate,
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
                     detail.BatchNumber, detail.ReturnReason,
                     ItemCondition = detail.ItemCondition == 0 ? 1 : detail.ItemCondition,
                     detail.InvoiceDetailID, detail.Notes
@@ -277,7 +296,7 @@ namespace YKCoatings.Services
                 new
                 {
                     detail.ReturnDetailID, detail.ItemID, detail.UnitID,
-                    detail.Quantity, detail.UnitPrice, detail.TaxRate,
+                    detail.Quantity, detail.UnitPrice, TaxRate = await ApplyTaxEnabledAsync(detail.TaxRate),
                     detail.BatchNumber, detail.ReturnReason, detail.ItemCondition, detail.Notes
                 });
 
@@ -332,7 +351,7 @@ namespace YKCoatings.Services
                     {
                         ReturnID = returnId, LineNumber = maxLine,
                         line.ItemID, line.UnitID,
-                        Quantity = line.ReturnQty, line.UnitPrice, line.TaxRate,
+                        Quantity = line.ReturnQty, line.UnitPrice, TaxRate = await ApplyTaxEnabledAsync(line.TaxRate),
                         line.BatchNumber, line.ReturnReason,
                         ItemCondition = line.ItemCondition == 0 ? 1 : line.ItemCondition,
                         InvoiceDetailID = line.InvoiceDetailID

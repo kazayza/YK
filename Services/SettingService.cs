@@ -115,6 +115,43 @@ WHERE SettingGroup=N'Company'
                 new { Key = key });
         }
 
+        /// <summary>
+        /// إعدادات الضريبة (TaxEnabled / DefaultTaxRate) لشاشات البيع والشراء والمرتجعات.
+        /// قراءة تشغيلية لا تتطلب صلاحية SCR_SETTINGS، لكن تتطلب جلسة مسجلة.
+        /// عند غياب المفاتيح يبقى السلوك الحالي: ضريبة مفعلة بنسبة 14%.
+        /// </summary>
+        public async Task<TaxSettingsDto> GetTaxSettingsAsync()
+        {
+            if (!_userSession.IsLoggedIn || _userSession.UserID <= 0)
+                throw new UnauthorizedAccessException("يجب تسجيل الدخول لقراءة إعدادات الضريبة.");
+
+            using var connection = CreateConnection();
+            var rows = await connection.QueryAsync<CompanyPrintSettingRow>(@"
+SELECT SettingKey, SettingValue
+FROM dbo.SystemSettings
+WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
+
+            var result = new TaxSettingsDto();
+            foreach (var row in rows)
+            {
+                var value = row.SettingValue?.Trim();
+                if (string.Equals(row.SettingKey, "TaxEnabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (value is "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+                        result.Enabled = false;
+                    else if (value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+                        result.Enabled = true;
+                }
+                else if (string.Equals(row.SettingKey, "DefaultTaxRate", StringComparison.OrdinalIgnoreCase)
+                         && decimal.TryParse(value, System.Globalization.NumberStyles.Any,
+                                System.Globalization.CultureInfo.InvariantCulture, out var rate))
+                {
+                    result.DefaultRate = Math.Clamp(rate, 0m, 100m);
+                }
+            }
+            return result;
+        }
+
         public async Task UpdateSettingAsync(int settingId, string? newValue, int userId)
         {
             await RequireSettingPermissionAsync(userId, p => p.CanEdit, "ليس لديك صلاحية تعديل إعدادات النظام.");

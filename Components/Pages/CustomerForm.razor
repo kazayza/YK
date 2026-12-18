@@ -391,6 +391,12 @@ else
                         </div>
                     </div>
                 }
+                @if (activeTab == "statement" && model.CustomerID > 0)
+                {
+                    <PartyStatementTab PartyType="customer" PartyId="model.CustomerID"
+                                       CanPrint="@(permissions?.CanPrint == true)"
+                                       OnLoaded="OnCustomerStatementLoaded" />
+                }
             </div>
         </div>
 
@@ -630,6 +636,10 @@ else
     private int contactsContextCustomerId = int.MinValue;
     private int contactsLoadVersion;
     private string activeTab = "basic";
+    private int? customerStatementCount;
+
+    private void OnCustomerStatementLoaded(PartyStatementDto? loaded)
+        => customerStatementCount = loaded?.Lines.Count;
     private string currentMode = "new";
     private bool isNewMode => currentMode == "new";
     private bool isEditMode => currentMode == "edit";
@@ -1275,7 +1285,7 @@ else
     private void OnCustomerCodeChanged(ChangeEventArgs e){model.CustomerCode=e.Value?.ToString();}
     private void GoToEditMode(){if(model.CustomerID>0)Navigation.NavigateTo($"/customers/edit/{model.CustomerID}");}
     private string GetLookupName(List<LookupDto>? source, int? id){if(source==null||(id??0)==0)return "—";return source.FirstOrDefault(x=>x.Id==id)?.Name ?? "—";}
-    private int GetTabIndex(string tab)=>tab switch{"basic"=>0,"contact"=>1,"finance"=>2,"contacts"=>3,"notes"=>4,_=>0};
+    private int GetTabIndex(string tab)=>tab switch{"basic"=>0,"contact"=>1,"finance"=>2,"contacts"=>3,"notes"=>4,"statement"=>5,_=>0};
     private int GetCreditPercent(){if(model.CreditLimit<=0)return 0;var used=model.CurrentBalance/model.CreditLimit*100;return Math.Clamp((int)used,0,100);}
     private void ShowAddContactDialog(){contactModel=new CustomerContactDto{CustomerID=model.CustomerID,IsPrimary=!contacts.Any()};contactDialogMessage="";showContactDialog=true;}
     private void ShowEditContactDialog(CustomerContactDto item){contactModel=new CustomerContactDto{ContactID=item.ContactID,CustomerID=item.CustomerID,ContactName=item.ContactName,JobTitle=item.JobTitle,Phone=item.Phone,Mobile=item.Mobile,Email=item.Email,IsPrimary=item.IsPrimary,Notes=item.Notes,IsActive=item.IsActive};contactDialogMessage="";showContactDialog=true;}

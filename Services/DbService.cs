@@ -275,6 +275,13 @@ public bool RequiresPasswordChange => MustChangePassword || PasswordExpired;
         public string? DataType { get; set; }
     }
 
+    // إعدادات الضريبة من SystemSettings (TaxEnabled / DefaultTaxRate)
+    public class TaxSettingsDto
+    {
+        public bool Enabled { get; set; } = true;
+        public decimal DefaultRate { get; set; } = 14m;
+    }
+
     // ==========================================
     // الإشعارات
     // ==========================================

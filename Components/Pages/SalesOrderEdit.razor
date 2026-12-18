@@ -202,8 +202,8 @@ else
                                     <div class="form-grid cols-3">
                                         <div class="form-field"><label class="field-label required">الصنف</label><SearchableSelect Items="@saleItems" @bind-SelectedId="editLine.ItemID" OnSelected="OnItemSelected" Placeholder="ابحث بالاسم أو الكود..." IsDisabled="@isEditLine" /></div>
                                         <div class="form-field"><label class="field-label required">الوحدة</label><div class="select-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg><select class="field-select" @bind="editLine.UnitID"><option value="0">-- اختر --</option>@if(units!=null){@foreach(var u in units){<option value="@u.Id">@u.Name</option>}}</select><svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
-                                        <div class="form-field"><label class="field-label required">الكمية</label><div class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg><input type="number" class="field-input" @bind="editLine.OrderedQty" step="0.01" /></div>@if(editLine.QuotationRemaining.HasValue){<span class="field-hint">المتبقي من عرض السعر: @editLine.QuotationRemaining.Value.ToString("#,##0.##")</span>}</div>
-                                        <div class="form-field"><label class="field-label required">سعر الوحدة</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.UnitPrice" step="0.01" /><span class="field-suffix">ج.م</span></div></div>
+                                        <div class="form-field"><label class="field-label required">الكمية</label><div class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg><input type="number" class="field-input" @bind="editLine.OrderedQty" @bind:after="RepriceEditLineAsync" step="0.01" /></div>@if(editLine.QuotationRemaining.HasValue){<span class="field-hint">المتبقي من عرض السعر: @editLine.QuotationRemaining.Value.ToString("#,##0.##")</span>}</div>
+                                        <div class="form-field"><label class="field-label required">سعر الوحدة</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.UnitPrice" step="0.01" /><span class="field-suffix">ج.م</span></div>@if(!string.IsNullOrEmpty(priceSourceHint)){<span class="field-hint">@priceSourceHint</span>}</div>
                                         <div class="form-field"><label class="field-label">خصم %</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.DiscountPercent" step="0.01" /><span class="field-suffix">%</span></div></div>
                                         <div class="form-field"><label class="field-label">ضريبة %</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.TaxRate" step="0.01" /><span class="field-suffix">%</span></div></div>
                                     </div>
@@ -521,6 +521,8 @@ else
     private bool showLineForm = false;
     private bool isEditLine = false;
     private SalesOrderDetailEditDto editLine = new();
+    private decimal? lastAutoPrice;
+    private string? priceSourceHint;
     private bool isSavingLine = false;
     private string lineMsg = ""; private bool lineMsgOk = true;
     private bool showRejectDialog = false;
@@ -748,7 +750,57 @@ else
         }
     }
     private async Task OnCurrencyChanged(){if(header.CurrencyID.HasValue&&header.CurrencyID.Value>0){header.ExchangeRate=await LookupService.GetExchangeRateAsync(header.CurrencyID.Value);StateHasChanged();}}
-    private async Task OnItemSelected(SearchableItem? item){if(item==null)return;editLine.ItemID=item.Id;editLine.ItemCode=item.Code;editLine.ItemNameAr=item.Name;var info=await LookupService.GetItemQuickInfoAsync(item.Id);if(info!=null){if(info.UnitID>0)editLine.UnitID=info.UnitID;editLine.UnitPrice=info.SalesPrice>0?info.SalesPrice:info.EstimatedPrice;}StateHasChanged();}
+    private async Task OnItemSelected(SearchableItem? item)
+    {
+        if (item == null) return;
+        editLine.ItemID = item.Id;
+        editLine.ItemCode = item.Code;
+        editLine.ItemNameAr = item.Name;
+        var info = await LookupService.GetItemQuickInfoAsync(item.Id);
+        if (info != null && info.UnitID > 0) editLine.UnitID = info.UnitID;
+        await ApplyAutoPriceAsync(info?.SalesPrice);
+        StateHasChanged();
+    }
+
+    // التسعير التلقائي: قائمة الأسعار المختارة في رأس الأمر أولًا، ثم السعر الافتراضي
+    // للصنف، وإلا يبقى السعر صفرًا للإدخال اليدوي — لا يُستخدم سعر التكلفة بديلًا أبدًا.
+    private async Task ApplyAutoPriceAsync(decimal? defaultPrice)
+    {
+        var listPrice = await LookupService.GetItemPriceFromListAsync(
+            editLine.ItemID, header.PriceListID, editLine.OrderedQty, header.OrderDate);
+        if (listPrice.HasValue)
+        {
+            editLine.UnitPrice = listPrice.Value;
+            priceSourceHint = "السعر من قائمة الأسعار";
+        }
+        else if (defaultPrice.HasValue && defaultPrice.Value > 0)
+        {
+            editLine.UnitPrice = defaultPrice.Value;
+            priceSourceHint = "السعر الافتراضي للصنف";
+        }
+        else
+        {
+            editLine.UnitPrice = 0;
+            priceSourceHint = "لا يوجد سعر مسجل لهذا الصنف؛ أدخل السعر يدويًا";
+        }
+        lastAutoPrice = editLine.UnitPrice;
+    }
+
+    // إعادة التسعير عند تغير الكمية (شرائح قائمة الأسعار) ما لم يعدّل المستخدم السعر يدويًا.
+    private async Task RepriceEditLineAsync()
+    {
+        if (!lastAutoPrice.HasValue || editLine.UnitPrice != lastAutoPrice.Value || editLine.ItemID <= 0)
+            return;
+        if (!header.PriceListID.HasValue) return;
+        var listPrice = await LookupService.GetItemPriceFromListAsync(
+            editLine.ItemID, header.PriceListID, editLine.OrderedQty, header.OrderDate);
+        if (listPrice.HasValue && listPrice.Value != editLine.UnitPrice)
+        {
+            editLine.UnitPrice = listPrice.Value;
+            lastAutoPrice = listPrice.Value;
+            priceSourceHint = "السعر من قائمة الأسعار";
+        }
+    }
     private async Task SaveOrder()
     {
         if (pageLoadFailed)
@@ -978,8 +1030,8 @@ else
         }
         catch (Exception ex) { rejectMsg = "تعذر رفض الأمر: " + ex.Message; }
     }
-    private void ShowAddLine(){isEditLine=false;editLine=new(){SalesOrderID=OrderId,TaxRate=14};lineMsg="";showLineForm=true;}
-    private void ShowEditLine(SalesOrderDetailDto line){isEditLine=true;editLine=new(){SODetailID=line.SODetailID,SalesOrderID=line.SalesOrderID,ItemID=line.ItemID,ItemCode=line.ItemCode,ItemNameAr=line.ItemNameAr,UnitID=line.UnitID,UnitName=line.UnitName,OrderedQty=line.OrderedQty,UnitPrice=line.UnitPrice,DiscountPercent=line.DiscountPercent,TaxRate=line.TaxRate,ExpectedDate=line.ExpectedDate,Notes=line.Notes,QuotationDetailID=line.QuotationDetailID,QuotationQty=line.QuotationQty,QuotationRemaining=line.QuotationRemaining};lineMsg="";showLineForm=true;}
+    private void ShowAddLine(){isEditLine=false;editLine=new(){SalesOrderID=OrderId,TaxRate=14};lastAutoPrice=null;priceSourceHint=null;lineMsg="";showLineForm=true;}
+    private void ShowEditLine(SalesOrderDetailDto line){isEditLine=true;editLine=new(){SODetailID=line.SODetailID,SalesOrderID=line.SalesOrderID,ItemID=line.ItemID,ItemCode=line.ItemCode,ItemNameAr=line.ItemNameAr,UnitID=line.UnitID,UnitName=line.UnitName,OrderedQty=line.OrderedQty,UnitPrice=line.UnitPrice,DiscountPercent=line.DiscountPercent,TaxRate=line.TaxRate,ExpectedDate=line.ExpectedDate,Notes=line.Notes,QuotationDetailID=line.QuotationDetailID,QuotationQty=line.QuotationQty,QuotationRemaining=line.QuotationRemaining};lastAutoPrice=null;priceSourceHint=null;lineMsg="";showLineForm=true;}
     private void CloseLineForm(){showLineForm=false;lineMsg="";}
     private async Task SaveLine()
     {

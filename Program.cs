@@ -22,6 +22,7 @@ builder.Services.AddScoped<SupplierService>();
 builder.Services.AddScoped<CustomerService>();
 builder.Services.AddScoped<CustomerGroupService>();
 builder.Services.AddScoped<PriceListService>();
+builder.Services.AddScoped<PartyStatementService>();
 builder.Services.AddScoped<SettingService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<DashboardService>();

@@ -201,8 +201,8 @@ else
                 <div class="quotation-modal-body">
                     <div class="quotation-field modal-full"><label class="required">الصنف</label><SearchableSelect Items="@saleItems" @bind-SelectedId="editLine.ItemID" OnSelected="OnItemSelected" Placeholder="ابحث باسم الصنف أو كوده..." IsDisabled="@isBusy" /></div>
                     <div class="quotation-field"><label class="required">الوحدة</label><select class="quotation-input" @bind="editLine.UnitID" disabled="@isBusy"><option value="0">اختر الوحدة</option>@foreach (var unit in units){<option value="@unit.Id">@unit.Name</option>}</select></div>
-                    <div class="quotation-field"><label class="required">الكمية</label><input class="quotation-input ltr" type="number" min="0.0001" step="0.0001" @bind="editLine.Quantity" disabled="@isBusy" /></div>
-                    <div class="quotation-field"><label class="required">سعر الوحدة (ج.م)</label><input class="quotation-input ltr" type="number" min="0" step="0.01" @bind="editLine.UnitPrice" disabled="@isBusy" /></div>
+                    <div class="quotation-field"><label class="required">الكمية</label><input class="quotation-input ltr" type="number" min="0.0001" step="0.0001" @bind="editLine.Quantity" @bind:after="RepriceEditLineAsync" disabled="@isBusy" /></div>
+                    <div class="quotation-field"><label class="required">سعر الوحدة (ج.م)</label><input class="quotation-input ltr" type="number" min="0" step="0.01" @bind="editLine.UnitPrice" disabled="@isBusy" />@if (!string.IsNullOrEmpty(priceSourceHint)){<small>@priceSourceHint</small>}</div>
                     <div class="quotation-field"><label>الخصم (%)</label><input class="quotation-input ltr" type="number" min="0" max="100" step="0.01" @bind="editLine.DiscountPercent" disabled="@isBusy" /></div>
                     <div class="quotation-field"><label>الضريبة (%)</label><input class="quotation-input ltr" type="number" min="0" max="100" step="0.01" @bind="editLine.TaxRate" disabled="@isBusy" /></div>
                     <div class="quotation-field modal-full"><label>ملاحظة السطر</label><input class="quotation-input" @bind="editLine.Notes" disabled="@isBusy" maxlength="200" placeholder="اختياري" /></div>
@@ -433,6 +433,10 @@ else
     private string salesRepLookupWarning = string.Empty;
     private bool isRefreshingSalesReps = false;
     private SalesQuotationDetailDto editLine = new();
+    private int? customerPriceListId;
+    private int priceListCustomerId;
+    private decimal? lastAutoPrice;
+    private string? priceSourceHint;
     private int salesRepValue
     {
         get => header.SalesRepID ?? 0;
@@ -641,15 +645,12 @@ else
         try
         {
             var info = await LookupService.GetItemQuickInfoAsync(item.Id);
-            if (info is not null)
-            {
-                if (info.UnitID > 0) editLine.UnitID = info.UnitID;
-                if (info.SalesPrice > 0) editLine.UnitPrice = info.SalesPrice;
-            }
-            else if (decimal.TryParse(item.Extra, NumberStyles.Any, CultureInfo.InvariantCulture, out var price))
-            {
-                editLine.UnitPrice = price;
-            }
+            if (info is not null && info.UnitID > 0) editLine.UnitID = info.UnitID;
+            decimal? defaultPrice = info?.SalesPrice;
+            if (defaultPrice.GetValueOrDefault() <= 0
+                && decimal.TryParse(item.Extra, NumberStyles.Any, CultureInfo.InvariantCulture, out var extraPrice))
+                defaultPrice = extraPrice;
+            await ApplyAutoPriceAsync(defaultPrice);
 
             editLine.UnitName = units.FirstOrDefault(x => x.Id == editLine.UnitID)?.Name;
         }
@@ -659,10 +660,64 @@ else
         }
     }
 
+    private async Task<int?> ResolveCustomerPriceListIdAsync()
+    {
+        if (header.CustomerID <= 0) return null;
+        if (priceListCustomerId == header.CustomerID) return customerPriceListId;
+        var info = await LookupService.GetCustomerQuickInfoAsync(header.CustomerID);
+        customerPriceListId = info?.PriceListID;
+        priceListCustomerId = header.CustomerID;
+        return customerPriceListId;
+    }
+
+    // التسعير التلقائي: قائمة أسعار العميل أولًا، ثم السعر الافتراضي للصنف،
+    // وإلا يبقى السعر صفرًا للإدخال اليدوي — لا يُستخدم سعر التكلفة بديلًا أبدًا.
+    private async Task ApplyAutoPriceAsync(decimal? defaultPrice)
+    {
+        var priceListId = await ResolveCustomerPriceListIdAsync();
+        var listPrice = await LookupService.GetItemPriceFromListAsync(
+            editLine.ItemID, priceListId, editLine.Quantity, header.QuotationDate);
+        if (listPrice.HasValue)
+        {
+            editLine.UnitPrice = listPrice.Value;
+            priceSourceHint = "السعر من قائمة أسعار العميل";
+        }
+        else if (defaultPrice.HasValue && defaultPrice.Value > 0)
+        {
+            editLine.UnitPrice = defaultPrice.Value;
+            priceSourceHint = "السعر الافتراضي للصنف";
+        }
+        else
+        {
+            editLine.UnitPrice = 0;
+            priceSourceHint = "لا يوجد سعر مسجل لهذا الصنف؛ أدخل السعر يدويًا";
+        }
+        lastAutoPrice = editLine.UnitPrice;
+    }
+
+    // إعادة التسعير عند تغير الكمية (شرائح قائمة الأسعار) ما لم يعدّل المستخدم السعر يدويًا.
+    private async Task RepriceEditLineAsync()
+    {
+        if (!lastAutoPrice.HasValue || editLine.UnitPrice != lastAutoPrice.Value || editLine.ItemID <= 0)
+            return;
+        var priceListId = await ResolveCustomerPriceListIdAsync();
+        if (!priceListId.HasValue) return;
+        var listPrice = await LookupService.GetItemPriceFromListAsync(
+            editLine.ItemID, priceListId, editLine.Quantity, header.QuotationDate);
+        if (listPrice.HasValue && listPrice.Value != editLine.UnitPrice)
+        {
+            editLine.UnitPrice = listPrice.Value;
+            lastAutoPrice = listPrice.Value;
+            priceSourceHint = "السعر من قائمة أسعار العميل";
+        }
+    }
+
     private void OpenNewLine()
     {
         if (!CanModify) return;
         isEditingLine = false;
+        lastAutoPrice = null;
+        priceSourceHint = null;
         editLine = new SalesQuotationDetailDto { Quantity = 1m, TaxRate = 14m };
         lineError = string.Empty;
         showLineDialog = true;
@@ -672,6 +727,8 @@ else
     {
         if (!CanModify) return;
         isEditingLine = true;
+        lastAutoPrice = null;
+        priceSourceHint = null;
         editLine = new SalesQuotationDetailDto
         {
             QuotationDetailID = line.QuotationDetailID,

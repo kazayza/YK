@@ -1,0 +1,678 @@
+diff --git a/Components/Pages/BOMEdit.razor b/Components/Pages/BOMEdit.razor
+index 926048d..d945f63 100644
+--- a/Components/Pages/BOMEdit.razor
++++ b/Components/Pages/BOMEdit.razor
+@@ -116,6 +116,14 @@ else
+                             <i class="bi bi-copy"></i>
+                             <span>نسخ كإصدار جديد</span>
+                         </button>
++                        <button class="btn-act btn-ghost-act" @onclick="OpenCopyToItemDialog">
++                            <i class="bi bi-box-arrow-right"></i>
++                            <span>نسخ إلى صنف آخر</span>
++                        </button>
++                        <button class="btn-act btn-ghost-act" @onclick="OpenCopyToCategoryDialogAsync">
++                            <i class="bi bi-collection"></i>
++                            <span>نسخ إلى أصناف نفس التصنيف</span>
++                        </button>
+                     }
+                 </div>
+             </div>
+@@ -601,6 +609,20 @@ else
+                                         </tr>
+                                     }
+                                 </tbody>
++                                @if (details.Any())
++                                {
++                                    <tfoot>
++                                        <tr class="total-row">
++                                            <td colspan="5" class="fw-600">إجمالي الكمية (كما أُدخلت)</td>
++                                            <td class="tc fw-600">@TotalQuantity.ToString("N4")</td>
++                                            <td colspan="3"></td>
++                                            <td class="tc fw-600">@TotalNetQuantity.ToString("N4")</td>
++                                            <td></td>
++                                            <td class="tl"><span class="cost-chip">@TotalLineCost.ToString("N2")</span></td>
++                                            <td colspan="3"></td>
++                                        </tr>
++                                    </tfoot>
++                                }
+                             </table>
+                         </div>
+                     </div>
+@@ -1724,6 +1746,83 @@ else
+     }
+ </style>
+ 
++@if (showCopyDialog)
++{
++    <div class="copy-dialog-overlay" @onclick="CloseCopyDialog">
++        <div class="copy-dialog" @onclick:stopPropagation="true">
++            <div class="copy-dialog-header">
++                <span>@(copyToCategory ? "نسخ إلى أصناف نفس التصنيف" : "نسخ التركيبة إلى صنف آخر")</span>
++                <button type="button" class="row-btn" @onclick="CloseCopyDialog" title="إغلاق">
++                    <i class="bi bi-x-lg"></i>
++                </button>
++            </div>
++            <div class="copy-dialog-body">
++                @if (!copyToCategory)
++                {
++                    <label class="flabel required">الصنف المستهدف</label>
++                    <select class="fselect" @bind="copyTargetItemId">
++                        <option value="0">-- اختر الصنف --</option>
++                        @foreach (var item in productLookup.Where(i => i.Id != bom.ProductItemID))
++                        {
++                            <option value="@item.Id">@item.Name</option>
++                        }
++                    </select>
++                    <p class="field-hint">ستُنسخ التركيبة كاملة (المكونات والمراحل) كمسودة بإصدار جديد للصنف المستهدف، وتُحدَّث التكاليف من الأسعار الحالية.</p>
++                }
++                else if (isLoadingCopyTargets)
++                {
++                    <p class="field-hint">جارٍ تحميل أصناف نفس التصنيف...</p>
++                }
++                else if (!copyTargets.Any())
++                {
++                    <p class="field-hint">لا توجد أصناف أخرى في نفس تصنيف هذا المنتج.</p>
++                }
++                else
++                {
++                    <p class="field-hint">ستُنسخ التركيبة كمسودة إلى الأصناف التالية. الأصناف التي لديها وصفة نشطة ستُترك دون نسخ.</p>
++                    <div class="copy-target-list">
++                        @foreach (var target in copyTargets)
++                        {
++                            <div class="copy-target-row">
++                                <span>@target.ItemCode - @target.ItemName</span>
++                                @if (target.HasActiveBOM)
++                                {
++                                    <span class="field-hint warning">ستُترك: توجد وصفة نشطة</span>
++                                }
++                                else if (target.IsComponentOfSource)
++                                {
++                                    <span class="field-hint warning">سيُترك: مكوّن داخل الوصفة</span>
++                                }
++                                else
++                                {
++                                    <span class="field-hint">سيُنسخ إليه</span>
++                                }
++                            </div>
++                        }
++                    </div>
++                }
++            </div>
++            <div class="copy-dialog-actions">
++                <button type="button" class="btn-act btn-ghost-act" @onclick="CloseCopyDialog" disabled="@isCopying">إلغاء</button>
++                <button type="button" class="btn-act btn-primary-act" @onclick="ExecuteCopyAsync"
++                        disabled="@(isCopying || (!copyToCategory && copyTargetItemId <= 0) || (copyToCategory && !copyTargets.Any(t => !t.HasActiveBOM && !t.IsComponentOfSource)))">
++                    <i class="bi bi-copy"></i>
++                    <span>@(isCopying ? "جارٍ النسخ..." : "تنفيذ النسخ")</span>
++                </button>
++            </div>
++        </div>
++    </div>
++    <style>
++        .copy-dialog-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:1050;padding:16px}
++        .copy-dialog{background:#fff;border-radius:14px;width:min(560px,100%);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.25)}
++        .copy-dialog-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #e5e7eb;font-weight:700}
++        .copy-dialog-body{padding:16px 18px;overflow-y:auto}
++        .copy-dialog-actions{display:flex;justify-content:flex-end;gap:10px;padding:12px 18px;border-top:1px solid #e5e7eb}
++        .copy-target-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
++        .copy-target-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 10px;border:1px solid #eef2f7;border-radius:8px}
++    </style>
++}
++
+ @code {
+     [Parameter] public int BOMID { get; set; }
+ 
+@@ -2150,6 +2249,10 @@ else
+         .Where(row => row.InputPercentage.HasValue)
+         .Sum(row => row.InputPercentage.GetValueOrDefault());
+ 
++    private decimal TotalQuantity => details.Sum(row => row.Quantity);
++    private decimal TotalNetQuantity => details.Sum(row => row.NetQuantity);
++    private decimal TotalLineCost => details.Sum(row => row.LineCost);
++
+     private bool HasIncompatiblePercentageLines => details.Any(row =>
+         row.InputPercentage.HasValue &&
+         (!IsCompositionMaterialType(row.MaterialType) || !CanUseWeightPercentage(row.UnitID)));
+@@ -2402,6 +2505,90 @@ else
+         if (r.Success) NavigationManager.NavigateTo($"/boms/edit/{r.NewBOMID}", true);
+     }
+ 
++    private bool showCopyDialog;
++    private bool copyToCategory;
++    private bool isCopying;
++    private bool isLoadingCopyTargets;
++    private int copyTargetItemId;
++    private List<BOMCopyTargetDto> copyTargets = new();
++
++    private void OpenCopyToItemDialog()
++    {
++        copyToCategory = false;
++        copyTargetItemId = 0;
++        showCopyDialog = true;
++    }
++
++    private async Task OpenCopyToCategoryDialogAsync()
++    {
++        copyToCategory = true;
++        copyTargets = new();
++        showCopyDialog = true;
++        isLoadingCopyTargets = true;
++        StateHasChanged();
++        try
++        {
++            copyTargets = await BomService.GetCategoryCopyTargetsAsync(bom.BOMID);
++        }
++        catch (Exception ex)
++        {
++            await Alert($"خطأ: {ex.Message}");
++            showCopyDialog = false;
++        }
++        finally
++        {
++            isLoadingCopyTargets = false;
++            StateHasChanged();
++        }
++    }
++
++    private void CloseCopyDialog()
++    {
++        if (!isCopying)
++            showCopyDialog = false;
++    }
++
++    private async Task ExecuteCopyAsync()
++    {
++        if (isCopying) return;
++        isCopying = true;
++        StateHasChanged();
++        try
++        {
++            if (!copyToCategory)
++            {
++                var r = await BomService.CopyBOMToItemAsync(bom.BOMID, copyTargetItemId, CurrentUserId);
++                await Alert(r.Message);
++                if (r.Success)
++                {
++                    showCopyDialog = false;
++                    NavigationManager.NavigateTo($"/boms/edit/{r.NewBOMID}", true);
++                }
++            }
++            else
++            {
++                var r = await BomService.CopyBOMToCategoryAsync(bom.BOMID, CurrentUserId);
++                var report = r.Message;
++                if (r.Result.Copied.Any())
++                    report += "\n\nنُسخ إلى:\n" + string.Join("\n", r.Result.Copied);
++                if (r.Result.Skipped.Any())
++                    report += "\n\nتُرك:\n" + string.Join("\n", r.Result.Skipped);
++                await Alert(report);
++                if (r.Success)
++                    showCopyDialog = false;
++            }
++        }
++        catch (Exception ex)
++        {
++            await Alert($"خطأ: {ex.Message}");
++        }
++        finally
++        {
++            isCopying = false;
++            StateHasChanged();
++        }
++    }
++
+     private async Task UpdateCostsAsync()
+     {
+         if (IsNew) { await Alert("يجب حفظ الوصفة أولاً"); return; }
+diff --git a/Models/BOMDtos.cs b/Models/BOMDtos.cs
+index fc8e62a..e625ca4 100644
+--- a/Models/BOMDtos.cs
++++ b/Models/BOMDtos.cs
+@@ -182,4 +182,22 @@
+         public string? UnitType { get; set; }
+     }
+ 
++    // ==========================================
++    // نسخ الوصفة إلى صنف آخر / أصناف نفس التصنيف
++    // ==========================================
++    public class BOMCopyTargetDto
++    {
++        public int ItemID { get; set; }
++        public string ItemCode { get; set; } = "";
++        public string ItemName { get; set; } = "";
++        public bool HasActiveBOM { get; set; }
++        public bool IsComponentOfSource { get; set; }
++    }
++
++    public class BOMCopyResultDto
++    {
++        public List<string> Copied { get; set; } = new();
++        public List<string> Skipped { get; set; } = new();
++    }
++
+ }
+\ No newline at end of file
+diff --git a/Services/BOMService.cs b/Services/BOMService.cs
+index 6330444..fe682cc 100644
+--- a/Services/BOMService.cs
++++ b/Services/BOMService.cs
+@@ -1019,6 +1019,320 @@ WHERE BOMID = @SourceBOMID",
+             }
+         }
+ 
++        // ==========================================
++        // نسخ الوصفة إلى صنف آخر / أصناف نفس التصنيف
++        // ==========================================
++        private async Task<BOMEditDto?> LoadBOMForCopyAsync(
++            System.Data.IDbConnection connection,
++            System.Data.IDbTransaction transaction,
++            int sourceBomId)
++        {
++            return await connection.QueryFirstOrDefaultAsync<BOMEditDto>(
++                @"SELECT
++                      BOMID, BOMCode, BOMName, ProductItemID, BOMVersion,
++                      BatchSize, BatchUnitID, OutputQty, OutputUnitID,
++                      WastePercent, EstimatedTime,
++                      LaborCostPerBatch, OverheadCostPerBatch,
++                      Instructions, SafetyNotes, QualityNotes, Notes,
++                      EffectiveFrom, EffectiveTo
++                  FROM dbo.BillOfMaterials WITH (UPDLOCK,HOLDLOCK)
++                  WHERE BOMID = @BOMID",
++                new { BOMID = sourceBomId },
++                transaction);
++        }
++
++        private async Task<int> CopyBOMCoreAsync(
++            System.Data.IDbConnection connection,
++            System.Data.IDbTransaction transaction,
++            BOMEditDto source,
++            int targetItemId,
++            string newName,
++            int userId)
++        {
++            var nextVersion = await connection.ExecuteScalarAsync<int>(
++                @"SELECT ISNULL(MAX(BOMVersion), 0) + 1
++                  FROM dbo.BillOfMaterials WITH (UPDLOCK,HOLDLOCK)
++                  WHERE ProductItemID = @ProductItemID",
++                new { ProductItemID = targetItemId },
++                transaction);
++
++            var newCode = await GenerateBOMCodeAsync(connection, transaction);
++
++            var newBomId = await connection.ExecuteScalarAsync<int>(@"
++INSERT INTO dbo.BillOfMaterials
++(
++    BOMCode, BOMName, ProductItemID, BOMVersion,
++    BatchSize, BatchUnitID, OutputQty, OutputUnitID,
++    WastePercent, EstimatedTime,
++    LaborCostPerBatch, OverheadCostPerBatch,
++    Instructions, SafetyNotes, QualityNotes, Notes,
++    BOMStatus, IsActive, EffectiveFrom, EffectiveTo,
++    CreatedBy, CreatedDate
++)
++VALUES
++(
++    @BOMCode, @BOMName, @ProductItemID, @BOMVersion,
++    @BatchSize, @BatchUnitID, @OutputQty, @OutputUnitID,
++    @WastePercent, @EstimatedTime,
++    @LaborCostPerBatch, @OverheadCostPerBatch,
++    @Instructions, @SafetyNotes, @QualityNotes, @Notes,
++    1, 1, @EffectiveFrom, @EffectiveTo,
++    @UserID, GETDATE()
++);
++SELECT CAST(SCOPE_IDENTITY() AS INT);", new
++            {
++                BOMCode = newCode,
++                BOMName = newName,
++                ProductItemID = targetItemId,
++                BOMVersion = nextVersion,
++                source.BatchSize,
++                source.BatchUnitID,
++                source.OutputQty,
++                source.OutputUnitID,
++                source.WastePercent,
++                source.EstimatedTime,
++                source.LaborCostPerBatch,
++                source.OverheadCostPerBatch,
++                source.Instructions,
++                source.SafetyNotes,
++                source.QualityNotes,
++                source.Notes,
++                source.EffectiveFrom,
++                source.EffectiveTo,
++                UserID = userId
++            }, transaction);
++
++            await connection.ExecuteAsync(@"
++INSERT INTO dbo.BOMDetails
++(
++    BOMID, LineNumber, ItemID, MaterialType, UnitID,
++    Quantity, InputPercentage, WastePercent, UnitCost,
++    IsOptional, SubstituteItemID, Sequence, StageNumber, Notes
++)
++SELECT
++    @NewBOMID, LineNumber, ItemID, MaterialType, UnitID,
++    Quantity, InputPercentage, WastePercent, UnitCost,
++    ISNULL(IsOptional, 0), SubstituteItemID, ISNULL(Sequence, 0), ISNULL(StageNumber, 1), Notes
++FROM dbo.BOMDetails
++WHERE BOMID = @SourceBOMID",
++                new { NewBOMID = newBomId, SourceBOMID = source.BOMID },
++                transaction);
++
++            await connection.ExecuteAsync(@"
++INSERT INTO dbo.BOMStages
++(
++    BOMID, StageID, StageOrder, Duration,
++    Temperature, Speed, QualityCheckRequired, QualityCheckNotes,
++    Instructions, Notes
++)
++SELECT
++    @NewBOMID, StageID, StageOrder, Duration,
++    Temperature, Speed, ISNULL(QualityCheckRequired, 0), QualityCheckNotes,
++    Instructions, Notes
++FROM dbo.BOMStages
++WHERE BOMID = @SourceBOMID",
++                new { NewBOMID = newBomId, SourceBOMID = source.BOMID },
++                transaction);
++
++            // تحديث تكاليف النسخة من الأسعار الحالية (آخر سعر شراء أولًا)
++            await connection.ExecuteAsync(@"
++UPDATE bd
++SET bd.UnitCost = CASE
++        WHEN ISNULL(i.LastPurchasePrice, 0) > 0 THEN i.LastPurchasePrice
++        WHEN ISNULL(i.AverageCost, 0) > 0 THEN i.AverageCost
++        ELSE ISNULL(i.StandardCost, 0)
++    END
++FROM dbo.BOMDetails bd
++INNER JOIN dbo.Items i ON bd.ItemID = i.ItemID
++WHERE bd.BOMID = @BOMID",
++                new { BOMID = newBomId },
++                transaction);
++
++            return newBomId;
++        }
++
++        public async Task<(bool Success, int NewBOMID, string Message)> CopyBOMToItemAsync(
++            int sourceBomId, int targetItemId, int userId)
++        {
++            await _authorization.RequireUserPermissionAsync(userId, "SCR_BOM", p => p.CanAdd, "لا تملك صلاحية نسخ الوصفات.");
++
++            using var connection = CreateConnection();
++            await connection.OpenAsync();
++            using var transaction = connection.BeginTransaction(System.Data.IsolationLevel.Serializable);
++
++            try
++            {
++                var source = await LoadBOMForCopyAsync(connection, transaction, sourceBomId);
++                if (source == null)
++                    return (false, 0, "الوصفة الأصلية غير موجودة");
++                if (targetItemId <= 0 || targetItemId == source.ProductItemID)
++                    return (false, 0, "اختر صنفًا آخر غير صنف الوصفة الأصلية");
++
++                var target = await connection.QueryFirstOrDefaultAsync<dynamic>(
++                    @"SELECT ItemID, ItemCode, ItemNameAr FROM dbo.Items WITH (UPDLOCK,HOLDLOCK)
++                      WHERE ItemID = @ItemID AND ItemType IN (3, 4) AND IsActive = 1",
++                    new { ItemID = targetItemId }, transaction);
++                if (target == null)
++                    return (false, 0, "الصنف المستهدف غير موجود أو غير نشط أو ليس منتجًا");
++
++                var isComponent = await connection.ExecuteScalarAsync<int>(
++                    @"SELECT COUNT(*) FROM dbo.BOMDetails WITH (UPDLOCK,HOLDLOCK)
++                      WHERE BOMID = @BOMID AND ItemID = @ItemID",
++                    new { BOMID = sourceBomId, ItemID = targetItemId }, transaction);
++                if (isComponent > 0)
++                    return (false, 0, "الصنف المستهدف مكوّن داخل هذه الوصفة؛ النسخ إليه ينشئ مرجعية دائرية");
++
++                ValidateBOMHeader(source);
++                var validationCopy = new BOMEditDto
++                {
++                    ProductItemID = targetItemId,
++                    BatchUnitID = source.BatchUnitID,
++                    OutputUnitID = source.OutputUnitID
++                };
++                await ValidateBOMReferencesAsync(connection, transaction, validationCopy);
++
++                var newBomId = await CopyBOMCoreAsync(
++                    connection, transaction, source, targetItemId, source.BOMName, userId);
++
++                transaction.Commit();
++
++                await _audit.WriteAuditLogAsync(
++                    userId: userId,
++                    actionType: 1,
++                    tableName: "BillOfMaterials",
++                    recordId: newBomId.ToString(),
++                    moduleName: "SCR_BOM",
++                    description: $"نسخ وصفة من {sourceBomId} إلى الصنف {targetItemId} (وصفة {newBomId})"
++                );
++
++                return (true, newBomId, $"تم نسخ الوصفة إلى الصنف {target.ItemCode} - {target.ItemNameAr} كمسودة بنجاح");
++            }
++            catch (Exception ex)
++            {
++                transaction.Rollback();
++                return (false, 0, $"خطأ أثناء نسخ الوصفة: {ex.Message}");
++            }
++        }
++
++        public async Task<List<BOMCopyTargetDto>> GetCategoryCopyTargetsAsync(int sourceBomId)
++        {
++            await _authorization.RequireCurrentUserPermissionAsync("SCR_BOM", p => p.CanView, "لا تملك صلاحية عرض بيانات الوصفات.");
++
++            using var connection = CreateConnection();
++
++            var sql = @"
++SELECT
++    i.ItemID,
++    i.ItemCode,
++    i.ItemNameAr AS ItemName,
++    CAST(CASE WHEN EXISTS (
++        SELECT 1 FROM dbo.BillOfMaterials b
++        WHERE b.ProductItemID = i.ItemID AND b.BOMStatus = 2 AND ISNULL(b.IsActive, 1) = 1
++    ) THEN 1 ELSE 0 END AS bit) AS HasActiveBOM,
++    CAST(CASE WHEN EXISTS (
++        SELECT 1 FROM dbo.BOMDetails bd
++        WHERE bd.BOMID = @BOMID AND bd.ItemID = i.ItemID
++    ) THEN 1 ELSE 0 END AS bit) AS IsComponentOfSource
++FROM dbo.BillOfMaterials src
++INNER JOIN dbo.Items sp ON sp.ItemID = src.ProductItemID
++INNER JOIN dbo.Items i ON i.CategoryID = sp.CategoryID
++    AND i.ItemID <> src.ProductItemID
++    AND i.ItemType IN (3, 4)
++    AND i.IsActive = 1
++WHERE src.BOMID = @BOMID
++ORDER BY i.ItemNameAr";
++
++            var result = await connection.QueryAsync<BOMCopyTargetDto>(sql, new { BOMID = sourceBomId });
++            return result.ToList();
++        }
++
++        public async Task<(bool Success, BOMCopyResultDto Result, string Message)> CopyBOMToCategoryAsync(
++            int sourceBomId, int userId)
++        {
++            await _authorization.RequireUserPermissionAsync(userId, "SCR_BOM", p => p.CanAdd, "لا تملك صلاحية نسخ الوصفات.");
++
++            var result = new BOMCopyResultDto();
++            using var connection = CreateConnection();
++            await connection.OpenAsync();
++            using var transaction = connection.BeginTransaction(System.Data.IsolationLevel.Serializable);
++
++            try
++            {
++                var source = await LoadBOMForCopyAsync(connection, transaction, sourceBomId);
++                if (source == null)
++                    return (false, result, "الوصفة الأصلية غير موجودة");
++                ValidateBOMHeader(source);
++
++                var targets = (await connection.QueryAsync<BOMCopyTargetDto>(@"
++SELECT
++    i.ItemID,
++    i.ItemCode,
++    i.ItemNameAr AS ItemName,
++    CAST(CASE WHEN EXISTS (
++        SELECT 1 FROM dbo.BillOfMaterials b WITH (UPDLOCK,HOLDLOCK)
++        WHERE b.ProductItemID = i.ItemID AND b.BOMStatus = 2 AND ISNULL(b.IsActive, 1) = 1
++    ) THEN 1 ELSE 0 END AS bit) AS HasActiveBOM,
++    CAST(CASE WHEN EXISTS (
++        SELECT 1 FROM dbo.BOMDetails bd WITH (UPDLOCK,HOLDLOCK)
++        WHERE bd.BOMID = @BOMID AND bd.ItemID = i.ItemID
++    ) THEN 1 ELSE 0 END AS bit) AS IsComponentOfSource
++FROM dbo.Items sp
++INNER JOIN dbo.Items i ON i.CategoryID = sp.CategoryID
++    AND i.ItemID <> sp.ItemID
++    AND i.ItemType IN (3, 4)
++    AND i.IsActive = 1
++WHERE sp.ItemID = @ProductItemID
++ORDER BY i.ItemNameAr",
++                    new { BOMID = sourceBomId, source.ProductItemID }, transaction)).ToList();
++
++                foreach (var target in targets)
++                {
++                    var label = $"{target.ItemCode} - {target.ItemName}";
++                    if (target.HasActiveBOM)
++                    {
++                        result.Skipped.Add($"{label} (توجد وصفة نشطة)");
++                        continue;
++                    }
++                    if (target.IsComponentOfSource)
++                    {
++                        result.Skipped.Add($"{label} (مكوّن داخل الوصفة)");
++                        continue;
++                    }
++
++                    var validationCopy = new BOMEditDto
++                    {
++                        ProductItemID = target.ItemID,
++                        BatchUnitID = source.BatchUnitID,
++                        OutputUnitID = source.OutputUnitID
++                    };
++                    await ValidateBOMReferencesAsync(connection, transaction, validationCopy);
++
++                    await CopyBOMCoreAsync(
++                        connection, transaction, source, target.ItemID, source.BOMName, userId);
++                    result.Copied.Add(label);
++                }
++
++                transaction.Commit();
++
++                await _audit.WriteAuditLogAsync(
++                    userId: userId,
++                    actionType: 1,
++                    tableName: "BillOfMaterials",
++                    recordId: sourceBomId.ToString(),
++                    moduleName: "SCR_BOM",
++                    description: $"نسخ وصفة {sourceBomId} إلى أصناف نفس التصنيف: نُسخ {result.Copied.Count}، تُرك {result.Skipped.Count}"
++                );
++
++                return (true, result,
++                    $"تم النسخ إلى {result.Copied.Count} صنف، وتُرك {result.Skipped.Count} صنف");
++            }
++            catch (Exception ex)
++            {
++                transaction.Rollback();
++                return (false, new BOMCopyResultDto(), $"خطأ أثناء نسخ الوصفة: {ex.Message}");
++            }
++        }
++
+         // ==========================================
+         // تفاصيل الوصفة
+         // ==========================================
+@@ -1049,8 +1363,16 @@ SELECT
+     bd.InputPercentage,
+     ISNULL(bd.WastePercent, 0) AS WastePercent,
+     (bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0)) AS NetQuantity,
+-    ISNULL(bd.UnitCost, 0) AS UnitCost,
+-    (bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * ISNULL(bd.UnitCost, 0)) AS LineCost,
++    CASE
++        WHEN ISNULL(i.LastPurchasePrice, 0) > 0 THEN i.LastPurchasePrice
++        WHEN ISNULL(i.AverageCost, 0) > 0 THEN i.AverageCost
++        ELSE ISNULL(i.StandardCost, 0)
++    END AS UnitCost,
++    (bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * CASE
++        WHEN ISNULL(i.LastPurchasePrice, 0) > 0 THEN i.LastPurchasePrice
++        WHEN ISNULL(i.AverageCost, 0) > 0 THEN i.AverageCost
++        ELSE ISNULL(i.StandardCost, 0)
++    END) AS LineCost,
+     ISNULL(bd.IsOptional, 0) AS IsOptional,
+     bd.SubstituteItemID,
+     si.ItemCode AS SubstituteItemCode,
+@@ -1692,9 +2014,11 @@ WHERE BOMID=@BOMID AND
+ 
+             await connection.ExecuteAsync(@"
+ UPDATE bd
+-SET bd.UnitCost = ISNULL(i.AverageCost,
+-                  ISNULL(i.LastPurchasePrice,
+-                  ISNULL(i.StandardCost, 0)))
++SET bd.UnitCost = CASE
++        WHEN ISNULL(i.LastPurchasePrice, 0) > 0 THEN i.LastPurchasePrice
++        WHEN ISNULL(i.AverageCost, 0) > 0 THEN i.AverageCost
++        ELSE ISNULL(i.StandardCost, 0)
++    END
+ FROM dbo.BOMDetails bd
+ INNER JOIN dbo.Items i ON bd.ItemID = i.ItemID
+ WHERE bd.BOMID = @BOMID",
+@@ -1770,8 +2094,8 @@ WHERE BOMID = @BOMID";
+ 
+             var cost = await connection.ExecuteScalarAsync<decimal?>(
+                 @"SELECT CASE
+-                      WHEN ISNULL(AverageCost, 0) > 0 THEN AverageCost
+                       WHEN ISNULL(LastPurchasePrice, 0) > 0 THEN LastPurchasePrice
++                      WHEN ISNULL(AverageCost, 0) > 0 THEN AverageCost
+                       ELSE ISNULL(StandardCost, 0)
+                   END
+                   FROM dbo.Items
+diff --git a/Services/CostCardService.cs b/Services/CostCardService.cs
+index 4035b5f..923ee68 100644
+--- a/Services/CostCardService.cs
++++ b/Services/CostCardService.cs
+@@ -348,19 +348,31 @@ SELECT b.BOMID AS SourceID,
+        b.BOMStatus AS SourceStatus,
+        b.EffectiveFrom AS SourceDate,
+        ISNULL(SUM(CASE WHEN bd.MaterialType=1 AND ci.ItemType=1
+-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
++                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
++                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
++                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
++                            ELSE ISNULL(bd.UnitCost,0) END)
+                        ELSE 0 END),0) AS RawMaterialCost,
+        ISNULL(SUM(CASE WHEN (bd.MaterialType=3 AND ci.ItemType=4) OR (bd.MaterialType=1 AND ci.ItemType=4)
+-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
++                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
++                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
++                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
++                            ELSE ISNULL(bd.UnitCost,0) END)
+                        ELSE 0 END),0) AS FinishedComponentCost,
+        ISNULL(SUM(CASE WHEN bd.MaterialType=2 AND ci.ItemType=2
+-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
++                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
++                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
++                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
++                            ELSE ISNULL(bd.UnitCost,0) END)
+                        ELSE 0 END),0) AS PackagingCost,
+        ISNULL(SUM(CASE WHEN bd.MaterialType NOT IN (1,2,3)
+                              OR (bd.MaterialType=1 AND ci.ItemType NOT IN (1,4))
+                              OR (bd.MaterialType=2 AND ci.ItemType<>2)
+                              OR (bd.MaterialType=3 AND ci.ItemType<>4)
+-                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*ISNULL(bd.UnitCost,0))
++                       THEN (bd.Quantity*(1+ISNULL(bd.WastePercent,0)/100.0)*CASE WHEN ISNULL(ci.LastPurchasePrice,0)>0 THEN ci.LastPurchasePrice
++                            WHEN ISNULL(ci.AverageCost,0)>0 THEN ci.AverageCost
++                            WHEN ISNULL(ci.StandardCost,0)>0 THEN ci.StandardCost
++                            ELSE ISNULL(bd.UnitCost,0) END)
+                        ELSE 0 END),0) AS UnclassifiedMaterialCost
+ FROM dbo.BillOfMaterials b
+ INNER JOIN dbo.Items i ON i.ItemID=b.ProductItemID
+diff --git a/Services/ProductionOrderService.cs b/Services/ProductionOrderService.cs
+index 3bfae1c..4164450 100644
+--- a/Services/ProductionOrderService.cs
++++ b/Services/ProductionOrderService.cs
+@@ -1123,8 +1123,8 @@ WHERE bd.BOMID=@BOMID AND bd.BOMDetailID IN @SelectedIDs
+             var itemIdExpression = selectedSubstituteIDs.Length == 0
+                 ? "bd.ItemID"
+                 : "CASE WHEN bd.BOMDetailID IN @SelectedSubstituteIDs THEN bd.SubstituteItemID ELSE bd.ItemID END";
+-            const string sourceCostExpression = "ISNULL(i.AverageCost, ISNULL(i.LastPurchasePrice, ISNULL(i.StandardCost, 0)))";
+-            const string substituteCostExpression = "ISNULL(substituteItem.AverageCost, ISNULL(substituteItem.LastPurchasePrice, ISNULL(substituteItem.StandardCost, 0)))";
++            const string sourceCostExpression = "CASE WHEN ISNULL(i.LastPurchasePrice,0)>0 THEN i.LastPurchasePrice WHEN ISNULL(i.AverageCost,0)>0 THEN i.AverageCost ELSE ISNULL(i.StandardCost,0) END";
++            const string substituteCostExpression = "CASE WHEN ISNULL(substituteItem.LastPurchasePrice,0)>0 THEN substituteItem.LastPurchasePrice WHEN ISNULL(substituteItem.AverageCost,0)>0 THEN substituteItem.AverageCost ELSE ISNULL(substituteItem.StandardCost,0) END";
+             var itemCostExpression = selectedSubstituteIDs.Length == 0
+                 ? sourceCostExpression
+                 : $"CASE WHEN bd.BOMDetailID IN @SelectedSubstituteIDs THEN {substituteCostExpression} ELSE {sourceCostExpression} END";

@@ -182,4 +182,22 @@
         public string? UnitType { get; set; }
     }
 
+    // ==========================================
+    // نسخ الوصفة إلى صنف آخر / أصناف نفس التصنيف
+    // ==========================================
+    public class BOMCopyTargetDto
+    {
+        public int ItemID { get; set; }
+        public string ItemCode { get; set; } = "";
+        public string ItemName { get; set; } = "";
+        public bool HasActiveBOM { get; set; }
+        public bool IsComponentOfSource { get; set; }
+    }
+
+    public class BOMCopyResultDto
+    {
+        public List<string> Copied { get; set; } = new();
+        public List<string> Skipped { get; set; } = new();
+    }
+
 }
