@@ -91,6 +91,13 @@ namespace YKCoatings.Services
                     };
                     if (p.Required) required.Add(p.Name);
                 }
+                var parameters = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = properties
+                };
+                // required فارغة قد ترفضها بعض واجهات الأدوات؛ تُحذف عند غياب الإلزامي.
+                if (required.Count > 0) parameters["required"] = required;
                 tools.Add(new JsonObject
                 {
                     ["type"] = "function",
@@ -98,12 +105,7 @@ namespace YKCoatings.Services
                     {
                         ["name"] = tool.Name,
                         ["description"] = tool.Description,
-                        ["parameters"] = new JsonObject
-                        {
-                            ["type"] = "object",
-                            ["properties"] = properties,
-                            ["required"] = required
-                        }
+                        ["parameters"] = parameters
                     }
                 });
             }

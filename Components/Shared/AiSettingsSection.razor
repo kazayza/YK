@@ -4,12 +4,7 @@
 
 @* تبويب «المساعد الذكي» الأخير في شاشة الإعدادات — بنفس مكونات الصفحة وشكلها. *@
 <div dir="rtl" aria-label="إعدادات المساعد الذكي">
-    <div class="msg-luxury" role="note" style="background:#fffbeb;color:#92400e;border:1px solid #fde68a;margin-bottom:14px;line-height:1.9">
-        <strong>قبل أول استخدام حقيقي لـ Mistral:</strong>
-        في الخطة المجانية تُستخدم البيانات في التدريب افتراضيًا؛ أوقف ذلك من لوحة تحكم Mistral
-        (الخصوصية ← إيقاف استخدام مكالمات الواجهة في تدريب النماذج)، ولا تفعّل نماذج Labs،
-        ثم أدخل المفتاح هنا وفعّل المساعد. المفاتيح لا تظهر بعد حفظها أبدًا.
-    </div>
+    <div class="msg-luxury" role="note" style="background:#fffbeb;color:#92400e;border:1px solid #fde68a;margin-bottom:14px">Cloudflare مجاني. Mistral يحتاج خطة مدفوعة.</div>
 
     @if (_loadError is not null)
     {
@@ -25,14 +20,13 @@
         <div class="settings-group-luxury" style="margin-bottom:18px">
             <div class="sg-header" style="--gc:#9C7C2E">
                 <div class="sg-icon" style="background:color-mix(in srgb,var(--gc) 12%,white);color:var(--gc);border-color:color-mix(in srgb,var(--gc) 25%,white)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:18px;height:18px"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg></div>
-                <div class="sg-info"><span class="sg-name">التشغيل والمزود</span><span class="sg-count">استعلام قراءة فقط، في حدود صلاحيات كل مستخدم</span></div>
+                <div class="sg-info"><span class="sg-name">التشغيل والمزود</span><span class="sg-count">قراءة فقط، بصلاحيات كل مستخدم</span></div>
                 <div class="sg-line" style="background:var(--gc)"></div>
             </div>
             <div class="sg-body grid-2">
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">تفعيل المساعد الذكي</span>
-                        <span class="sr-key">AiEnabled</span>
                     </div>
                     <div class="sr-input">
                         <label class="switch-luxury"><input type="checkbox" checked="@_save.Enabled" disabled="@(!CanEdit || _busy)" @onchange="e => _save.Enabled = (bool)(e.Value ?? false)" /><span></span></label>
@@ -42,14 +36,14 @@
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">المزود الأساسي</span>
-                        <span class="sr-key">AiPrimaryProvider</span>
                     </div>
                     <div class="sr-input">
                         <div class="select-wrap-luxury-input" style="width:100%">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/></svg>
                             <select class="luxury-select" @bind="_save.PrimaryProvider" disabled="@(!CanEdit || _busy)">
-                                <option value="Mistral">Mistral</option>
-                                <option value="Cloudflare">Cloudflare Workers AI</option>
+                                <option value="Cloudflare">Cloudflare Workers AI (مجاني)</option>
+                                <option value="Mistral">Mistral (مدفوع)</option>
+                                <option value="OpenAI">OpenAI (مدفوع)</option>
                             </select>
                             <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
                         </div>
@@ -57,8 +51,7 @@
                 </div>
                 <div class="setting-row-luxury">
                     <div class="sr-info">
-                        <span class="sr-desc">التحويل التلقائي للمزود الاحتياطي عند تعذر الأساسي</span>
-                        <span class="sr-key">AiFallbackEnabled</span>
+                        <span class="sr-desc">التحويل للمزود الاحتياطي عند تعذر الأساسي</span>
                     </div>
                     <div class="sr-input">
                         <label class="switch-luxury"><input type="checkbox" checked="@_save.FallbackEnabled" disabled="@(!CanEdit || _busy)" @onchange="e => _save.FallbackEnabled = (bool)(e.Value ?? false)" /><span></span></label>
@@ -82,7 +75,6 @@
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">مفتاح الواجهة</span>
-                        <span class="sr-key">AiMistralApiKey</span>
                     </div>
                     <div class="sr-input">
                         <div class="input-wrap-luxury" style="width:100%">
@@ -96,7 +88,6 @@
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">النموذج</span>
-                        <span class="sr-key">AiMistralModel</span>
                     </div>
                     <div class="sr-input" style="flex-wrap:wrap">
                         <div class="select-wrap-luxury-input" style="flex:1;min-width:180px">
@@ -136,7 +127,7 @@
         <div class="settings-group-luxury" style="margin-bottom:18px">
             <div class="sg-header" style="--gc:#2563EB">
                 <div class="sg-icon" style="background:color-mix(in srgb,var(--gc) 12%,white);color:var(--gc);border-color:color-mix(in srgb,var(--gc) 25%,white)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:18px;height:18px"><path d="M17.5 19a4.5 4.5 0 0 0 .4-8.98 6 6 0 0 0-11.6 1.4A4 4 0 0 0 7 19h10.5z"/></svg></div>
-                <div class="sg-info"><span class="sg-name">Cloudflare Workers AI</span><span class="sg-count">@(_view.CloudflareKeySet ? $"المفتاح محفوظ، ينتهي بـ {_view.CloudflareKeySuffix}" : "اختياري — مزود احتياطي")</span></div>
+                <div class="sg-info"><span class="sg-name">Cloudflare Workers AI</span><span class="sg-count">@(_view.CloudflareKeySet ? $"المفتاح محفوظ، ينتهي بـ {_view.CloudflareKeySuffix}" : "المفتاح غير مدخل بعد")</span></div>
                 <div style="margin-right:auto;display:flex;gap:6px">
                     <button type="button" class="btn-luxury btn-ghost-luxury" disabled="@_busy" @onclick='() => TestAsync("Cloudflare")'>@(HasUnsavedChanges ? "حفظ واختبار الاتصال" : "اختبار الاتصال")</button>
                 </div>
@@ -146,7 +137,6 @@
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">مفتاح الواجهة</span>
-                        <span class="sr-key">AiCloudflareApiKey</span>
                     </div>
                     <div class="sr-input">
                         <div class="input-wrap-luxury" style="width:100%">
@@ -160,20 +150,19 @@
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">معرف الحساب (Account ID)</span>
-                        <span class="sr-key">AiCloudflareAccountId</span>
                     </div>
                     <div class="sr-input">
                         <div class="input-wrap-luxury" style="width:100%">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                            <input type="text" class="luxury-input" autocomplete="off" dir="ltr" style="text-align:left"
-                                   @bind="_save.CloudflareAccountId" disabled="@(!CanEdit || _busy)" />
+                            <input type="password" class="luxury-input" autocomplete="off" dir="ltr" style="text-align:left"
+                                   placeholder="@(_view.CloudflareAccountIdSet ? $"محفوظ، ينتهي بـ {_view.CloudflareAccountIdSuffix} — اتركه فارغًا للإبقاء عليه" : "الصق معرف الحساب هنا")"
+                                   @bind="_save.NewCloudflareAccountId" disabled="@(!CanEdit || _busy)" />
                         </div>
                     </div>
                 </div>
                 <div class="setting-row-luxury">
                     <div class="sr-info">
                         <span class="sr-desc">النموذج</span>
-                        <span class="sr-key">AiCloudflareModel</span>
                     </div>
                     <div class="sr-input" style="flex-wrap:wrap">
                         <div class="select-wrap-luxury-input" style="flex:1;min-width:180px">
@@ -197,12 +186,85 @@
                         }
                     </div>
                 </div>
+                <div style="grid-column:1/-1;font-size:.76rem;color:#8B95A5;line-height:1.8">يحتاج المفتاح صلاحية Workers AI بدرجتي Read وEdit على الحساب.</div>
                 @if (_view.CloudflareKeySet && CanEdit)
                 {
                     <div class="setting-row-luxury">
                         <div class="sr-info"><span class="sr-desc">حذف المفتاح المحفوظ عند الحفظ</span></div>
                         <div class="sr-input">
                             <label class="switch-luxury"><input type="checkbox" checked="@_save.ClearCloudflareApiKey" disabled="@_busy" @onchange="e => _save.ClearCloudflareApiKey = (bool)(e.Value ?? false)" /><span></span></label>
+                        </div>
+                    </div>
+                }
+                @if (_view.CloudflareAccountIdSet && CanEdit)
+                {
+                    <div class="setting-row-luxury">
+                        <div class="sr-info"><span class="sr-desc">حذف معرف الحساب المحفوظ عند الحفظ</span></div>
+                        <div class="sr-input">
+                            <label class="switch-luxury"><input type="checkbox" checked="@_save.ClearCloudflareAccountId" disabled="@_busy" @onchange="e => _save.ClearCloudflareAccountId = (bool)(e.Value ?? false)" /><span></span></label>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @* ===== OpenAI ===== *@
+        <div class="settings-group-luxury" style="margin-bottom:18px">
+            <div class="sg-header" style="--gc:#0F766E">
+                <div class="sg-icon" style="background:color-mix(in srgb,var(--gc) 12%,white);color:var(--gc);border-color:color-mix(in srgb,var(--gc) 25%,white)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:18px;height:18px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+                <div class="sg-info"><span class="sg-name">OpenAI</span><span class="sg-count">@(_view.OpenAiKeySet ? $"المفتاح محفوظ، ينتهي بـ {_view.OpenAiKeySuffix}" : "المفتاح غير مدخل بعد")</span></div>
+                <div style="margin-right:auto;display:flex;gap:6px">
+                    <button type="button" class="btn-luxury btn-ghost-luxury" disabled="@_busy" @onclick='() => TestAsync("OpenAI")'>@(HasUnsavedChanges ? "حفظ واختبار الاتصال" : "اختبار الاتصال")</button>
+                </div>
+                <div class="sg-line" style="background:var(--gc)"></div>
+            </div>
+            <div class="sg-body grid-2">
+                <div class="setting-row-luxury">
+                    <div class="sr-info">
+                        <span class="sr-desc">مفتاح الواجهة</span>
+                    </div>
+                    <div class="sr-input">
+                        <div class="input-wrap-luxury" style="width:100%">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9"/><path d="M17 4l3 3"/></svg>
+                            <input type="password" class="luxury-input" autocomplete="off" dir="ltr" style="text-align:left"
+                                   placeholder="@(_view.OpenAiKeySet ? "اتركه فارغًا للإبقاء على الحالي" : "الصق المفتاح هنا")"
+                                   @bind="_save.NewOpenAiApiKey" disabled="@(!CanEdit || _busy)" />
+                        </div>
+                    </div>
+                </div>
+                <div class="setting-row-luxury">
+                    <div class="sr-info">
+                        <span class="sr-desc">النموذج</span>
+                    </div>
+                    <div class="sr-input" style="flex-wrap:wrap">
+                        <div class="select-wrap-luxury-input" style="flex:1;min-width:180px">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2L2 7l10 5 10-5-10-5z"/></svg>
+                            <select class="luxury-select" dir="ltr" style="text-align:left" @bind="_save.OpenAiModel" disabled="@(!CanEdit || _busy)">
+                                @if (!_openAiModels.Models.Contains(_save.OpenAiModel))
+                                {
+                                    <option value="@_save.OpenAiModel">@_save.OpenAiModel</option>
+                                }
+                                @foreach (var model in _openAiModels.Models)
+                                {
+                                    <option value="@model">@model</option>
+                                }
+                            </select>
+                            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                        </div>
+                        <button type="button" class="btn-luxury btn-ghost-luxury" disabled="@_busy" @onclick='() => RefreshModelsAsync("OpenAI")'>تحديث القائمة</button>
+                        @if (_openAiModels.Note is not null)
+                        {
+                            <div style="flex-basis:100%;font-size:.76rem;color:#92400e;line-height:1.8">@_openAiModels.Note</div>
+                        }
+                    </div>
+                </div>
+                <div style="grid-column:1/-1;font-size:.76rem;color:#8B95A5;line-height:1.8">يحتاج رصيد API مدفوعًا من منصة OpenAI، واشتراك ChatGPT لا يشمله.</div>
+                @if (_view.OpenAiKeySet && CanEdit)
+                {
+                    <div class="setting-row-luxury">
+                        <div class="sr-info"><span class="sr-desc">حذف المفتاح المحفوظ عند الحفظ</span></div>
+                        <div class="sr-input">
+                            <label class="switch-luxury"><input type="checkbox" checked="@_save.ClearOpenAiApiKey" disabled="@_busy" @onchange="e => _save.ClearOpenAiApiKey = (bool)(e.Value ?? false)" /><span></span></label>
                         </div>
                     </div>
                 }
@@ -220,16 +282,10 @@
                 <button type="button" class="btn-luxury btn-primary-luxury" disabled="@(_busy || !HasUnsavedChanges)" @onclick="SaveAsync">
                     @(_busy ? "جاري الحفظ..." : HasUnsavedChanges ? "حفظ إعدادات المساعد" : "محفوظ")
                 </button>
-                <span style="font-size:.8rem;color:#8B95A5;font-weight:600;line-height:1.8">
-                    إعدادات هذا التبويب تُحفظ بزر الحفظ هنا، مستقلة عن زر حفظ بقية الإعدادات أعلى الصفحة،
-                    وزر اختبار الاتصال يحفظ أولًا إن وجدت تغييرات غير محفوظة.
-                </span>
+                <span style="font-size:.8rem;color:#8B95A5;font-weight:600">يُحفظ هذا التبويب بزر الحفظ هنا.</span>
             </div>
         }
-        <p style="font-size:.8rem;color:#8B95A5;font-weight:600;line-height:1.9;margin-top:12px">
-            لا يظهر زر المساعد إلا لمن مُنح صلاحية «المساعد الذكي» من شاشة الصلاحيات،
-            ولا يجيب إلا في حدود صلاحيات كل مستخدم، وتُسجل الأسئلة والأدوات المستخدمة في سجل خاص.
-        </p>
+        <p style="font-size:.8rem;color:#8B95A5;font-weight:600;margin-top:12px">لا يظهر زر المساعد إلا لمن مُنح صلاحية «المساعد الذكي» من: المستخدمون ← الأدوار. إن لم يظهر صفها هناك، شغّل سكربت إعداد المساعد (yk-ai-setup.sql) أولًا.</p>
     }
 </div>
 
@@ -240,6 +296,7 @@
     private AiSettingsSaveDto _save = new();
     private AiModelOptionsDto _mistralModels = new();
     private AiModelOptionsDto _cloudflareModels = new();
+    private AiModelOptionsDto _openAiModels = new();
     private bool _busy;
     private string? _loadError;
     private string? _message;
@@ -251,11 +308,15 @@
         || !string.Equals(_save.PrimaryProvider, _view.PrimaryProvider, StringComparison.OrdinalIgnoreCase)
         || !string.Equals(_save.MistralModel, _view.MistralModel, StringComparison.Ordinal)
         || !string.Equals(_save.CloudflareModel, _view.CloudflareModel, StringComparison.Ordinal)
-        || !string.Equals(_save.CloudflareAccountId?.Trim(), _view.CloudflareAccountId, StringComparison.Ordinal)
+        || !string.Equals(_save.OpenAiModel, _view.OpenAiModel, StringComparison.Ordinal)
+        || !string.IsNullOrWhiteSpace(_save.NewCloudflareAccountId)
+        || _save.ClearCloudflareAccountId
         || !string.IsNullOrWhiteSpace(_save.NewMistralApiKey)
         || !string.IsNullOrWhiteSpace(_save.NewCloudflareApiKey)
+        || !string.IsNullOrWhiteSpace(_save.NewOpenAiApiKey)
         || _save.ClearMistralApiKey
-        || _save.ClearCloudflareApiKey);
+        || _save.ClearCloudflareApiKey
+        || _save.ClearOpenAiApiKey);
 
     protected override async Task OnInitializedAsync()
     {
@@ -264,6 +325,7 @@
         {
             _mistralModels = await SafeModelOptionsAsync("Mistral");
             _cloudflareModels = await SafeModelOptionsAsync("Cloudflare");
+            _openAiModels = await SafeModelOptionsAsync("OpenAI");
         }
     }
 
@@ -279,7 +341,7 @@
                 FallbackEnabled = _view.FallbackEnabled,
                 MistralModel = _view.MistralModel,
                 CloudflareModel = _view.CloudflareModel,
-                CloudflareAccountId = _view.CloudflareAccountId
+                OpenAiModel = _view.OpenAiModel
             };
             _loadError = null;
         }
@@ -319,6 +381,7 @@
             await EnsureSavedAsync();
             _mistralModels = await SafeModelOptionsAsync("Mistral", forceRefresh: true);
             _cloudflareModels = await SafeModelOptionsAsync("Cloudflare", forceRefresh: true);
+            _openAiModels = await SafeModelOptionsAsync("OpenAI", forceRefresh: true);
             _message = "حُفظت إعدادات المساعد الذكي.";
             _messageIsError = false;
         }
@@ -339,7 +402,9 @@
             var hadUnsaved = HasUnsavedChanges;
             await EnsureSavedAsync();
             var options = await SafeModelOptionsAsync(provider, forceRefresh: true);
-            if (provider == "Mistral") _mistralModels = options; else _cloudflareModels = options;
+            if (provider == "Mistral") _mistralModels = options;
+            else if (provider == "OpenAI") _openAiModels = options;
+            else _cloudflareModels = options;
             _message = options.FromProvider
                 ? $"حُدّثت قائمة نماذج {provider} من المزود مباشرة ({options.Models.Count} نموذجًا).{(hadUnsaved ? " وحُفظت تغييراتك أولًا." : "")}"
                 : options.Note;
@@ -367,7 +432,9 @@
             if (success)
             {
                 var options = await SafeModelOptionsAsync(provider, forceRefresh: true);
-                if (provider == "Mistral") _mistralModels = options; else _cloudflareModels = options;
+                if (provider == "Mistral") _mistralModels = options;
+            else if (provider == "OpenAI") _openAiModels = options;
+            else _cloudflareModels = options;
             }
         }
         catch (Exception ex)

@@ -34,7 +34,7 @@ namespace YKCoatings.Services
             var sql = @"SELECT SettingID, SettingKey, SettingValue, SettingDescription, 
                                SettingGroup, DataType
                         FROM dbo.SystemSettings
-                        WHERE SettingKey NOT IN (N'AiMistralApiKey', N'AiCloudflareApiKey')
+                        WHERE SettingKey NOT IN (N'AiMistralApiKey', N'AiCloudflareApiKey', N'AiCloudflareAccountId', N'AiOpenAiApiKey')
                         ORDER BY SettingGroup, SettingKey";
             var result = await connection.QueryAsync<SettingDto>(sql);
             return result.ToList();
@@ -222,7 +222,9 @@ WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
 
             await _audit.WriteAuditLogAsync(userId, 1, "SystemSettings", newId.ToString(),
                 moduleName: "SCR_SETTINGS",
-                description: $"إضافة إعداد جديد: {key} = {value}");
+                description: AiAssistantService.IsSecretSettingKey(key)
+                    ? $"إضافة إعداد سري جديد: {key}"
+                    : $"إضافة إعداد جديد: {key} = {value}");
 
             return newId;
         }

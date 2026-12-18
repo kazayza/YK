@@ -88,7 +88,7 @@ else
         </div>
 
         <div class="filter-luxury">
-            <div class="search-luxury" style="flex:1;min-width:300px">
+            <div class="search-luxury" style="flex:1;min-width:min(300px,100%)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input type="text" placeholder="بحث في الإعدادات بالاسم أو الوصف أو المفتاح..." @bind="searchText" @bind:event="oninput" />
                 @if(!string.IsNullOrWhiteSpace(searchText)){<button class="clear-search-luxury" @onclick='()=>searchText=""'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="M6 6l12 12"/></svg></button>}
@@ -225,8 +225,9 @@ else
 .clear-search-luxury svg{width:10px;height:10px}
 .mudtabs-luxury{background:#fff;border:1px solid #e8e2d0;border-radius:18px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,.04);position:relative}
 .mudtabs-luxury::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--gold),transparent);opacity:.5;z-index:2}
-.mudtabs-header-luxury{position:relative;display:flex;gap:0;background:linear-gradient(135deg,#fcfaf6,#f8f6f0);border-bottom:1px solid #e8e2d0;padding:0 8px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
-.mudtabs-header-luxury::-webkit-scrollbar{display:none}
+.mudtabs-header-luxury{position:relative;display:flex;gap:0;background:linear-gradient(135deg,#fcfaf6,#f8f6f0);border-bottom:1px solid #e8e2d0;padding:0 8px;overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
+.mudtabs-header-luxury::-webkit-scrollbar{height:6px}
+.mudtabs-header-luxury::-webkit-scrollbar-thumb{background:#d8cfae;border-radius:999px}
 .mudtab-btn-luxury{position:relative;display:flex;align-items:center;gap:8px;padding:14px 18px;background:transparent;border:none;border-bottom:2px solid transparent;font-family:'Tajawal';font-size:.82rem;font-weight:800;color:#8B95A5;cursor:pointer;transition:all .25s;flex-shrink:0}
 .mudtab-btn-luxury:hover{background:rgba(212,175,55,.05);color:#0A0F1E}
 .mudtab-btn-luxury.active{color:var(--gold-dark);background:rgba(212,175,55,.08);border-bottom-color:var(--gold)}
@@ -244,16 +245,16 @@ else
 .sg-line{position:absolute;right:0;top:0;bottom:0;width:4px}
 .sg-badge{background:#fef3c7;color:#92400e;padding:3px 10px;border-radius:999px;font-size:.68rem;font-weight:800;border:1px solid #fde68a}
 .sg-body{display:flex;flex-direction:column}
-.sg-body.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.sg-body.grid-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0}
 .setting-row-luxury{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #f9fafb;border-left:1px solid #f9fafb;transition:.2s;gap:12px;min-height:72px}
 .setting-row-luxury:hover{background:#faf9ff}
 .setting-row-luxury.changed{background:#fffbeb !important;border-right:3px solid #f59e0b}
-.sr-info{flex:1;min-width:200px;display:flex;flex-direction:column;gap:4px}
+.sr-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .sr-desc{font-weight:800;color:#0A0F1E;font-size:.86rem}
 .sr-key{font-family:monospace;font-size:.68rem;color:#2563eb;background:#f3f4f6;padding:2px 8px;border-radius:6px;font-weight:700;width:fit-content}
 .sr-type{font-size:.62rem;background:#f8f6f0;color:#8B95A5;padding:2px 8px;border-radius:6px;font-weight:700;border:1px solid #e8e2d0}
 .sr-changed-badge{font-size:.62rem;background:#fef3c7;color:#b45309;border:1px solid #fde68a;padding:2px 8px;border-radius:999px;font-weight:800}
-.sr-input{min-width:260px;max-width:360px;display:flex;align-items:center;gap:8px;flex:1}
+.sr-input{min-width:0;max-width:360px;display:flex;align-items:center;gap:8px;flex:1}
 .input-wrap-luxury{position:relative;display:flex;align-items:center;flex:1}
 .input-wrap-luxury svg{position:absolute;right:10px;width:14px;height:14px;color:#9ca3af;pointer-events:none;z-index:1}
 .input-wrap-luxury input{width:100%;height:42px;padding:0 34px 0 12px;border:1.5px solid #e8e2d0;border-radius:12px;font-size:.86rem;font-family:'Tajawal';outline:none;background:#fff;transition:.2s}
@@ -277,6 +278,15 @@ else
 .btn-sequence-shortcut:hover{background:rgba(212,175,55,.15);border-color:#D4AF37;color:#f7e8b9;transform:translateY(-1px)}
 .btn-sequence-shortcut:focus-visible{outline:3px solid rgba(212,175,55,.25);outline-offset:2px}
 .btn-sequence-shortcut svg{width:14px;height:14px}
+@@media (max-width:1100px){
+.sg-body.grid-2{grid-template-columns:minmax(0,1fr)}
+.setting-row-luxury{border-left:none}
+}
+@@media (max-width:640px){
+.setting-row-luxury{flex-wrap:wrap}
+.sr-input{max-width:100%;flex-basis:100%}
+.mudtabs-body-luxury{padding:12px}
+}
 </style>
 
 @code {

@@ -4,15 +4,18 @@ namespace YKCoatings.Models
     public sealed class AiSettingsDto
     {
         public bool Enabled { get; set; }
-        public string PrimaryProvider { get; set; } = "Mistral";
+        public string PrimaryProvider { get; set; } = "Cloudflare";
         public bool FallbackEnabled { get; set; } = true;
         public string MistralApiKey { get; set; } = string.Empty;
         public string MistralModel { get; set; } = "mistral-small-latest";
         public string CloudflareApiKey { get; set; } = string.Empty;
         public string CloudflareAccountId { get; set; } = string.Empty;
-        public string CloudflareModel { get; set; } = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+        public string CloudflareModel { get; set; } = "@cf/qwen/qwen3.8-27b";
+        public string OpenAiApiKey { get; set; } = string.Empty;
+        public string OpenAiModel { get; set; } = "gpt-4o-mini";
 
         public bool MistralConfigured => !string.IsNullOrWhiteSpace(MistralApiKey);
+        public bool OpenAiConfigured => !string.IsNullOrWhiteSpace(OpenAiApiKey);
         public bool CloudflareConfigured =>
             !string.IsNullOrWhiteSpace(CloudflareApiKey) && !string.IsNullOrWhiteSpace(CloudflareAccountId);
     }
@@ -21,30 +24,39 @@ namespace YKCoatings.Models
     public sealed class AiSettingsViewDto
     {
         public bool Enabled { get; set; }
-        public string PrimaryProvider { get; set; } = "Mistral";
+        public string PrimaryProvider { get; set; } = "Cloudflare";
         public bool FallbackEnabled { get; set; } = true;
         public string MistralModel { get; set; } = "mistral-small-latest";
         public bool MistralKeySet { get; set; }
         public string MistralKeySuffix { get; set; } = string.Empty;
-        public string CloudflareModel { get; set; } = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-        public string CloudflareAccountId { get; set; } = string.Empty;
+        public string CloudflareModel { get; set; } = "@cf/qwen/qwen3.8-27b";
+        // معرف الحساب مقنع كالمفتاح: حالة وجوده وآخر أربعة أحرف فقط.
+        public bool CloudflareAccountIdSet { get; set; }
+        public string CloudflareAccountIdSuffix { get; set; } = string.Empty;
         public bool CloudflareKeySet { get; set; }
         public string CloudflareKeySuffix { get; set; } = string.Empty;
+        public string OpenAiModel { get; set; } = "gpt-4o-mini";
+        public bool OpenAiKeySet { get; set; }
+        public string OpenAiKeySuffix { get; set; } = string.Empty;
     }
 
     /// <summary>حفظ إعدادات المساعد. قيمة المفتاح الفارغة تعني الإبقاء على الحالي.</summary>
     public sealed class AiSettingsSaveDto
     {
         public bool Enabled { get; set; }
-        public string PrimaryProvider { get; set; } = "Mistral";
+        public string PrimaryProvider { get; set; } = "Cloudflare";
         public bool FallbackEnabled { get; set; } = true;
         public string MistralModel { get; set; } = "mistral-small-latest";
         public string? NewMistralApiKey { get; set; }
         public bool ClearMistralApiKey { get; set; }
-        public string CloudflareModel { get; set; } = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-        public string CloudflareAccountId { get; set; } = string.Empty;
+        public string CloudflareModel { get; set; } = "@cf/qwen/qwen3.8-27b";
+        public string? NewCloudflareAccountId { get; set; }
+        public bool ClearCloudflareAccountId { get; set; }
         public string? NewCloudflareApiKey { get; set; }
         public bool ClearCloudflareApiKey { get; set; }
+        public string OpenAiModel { get; set; } = "gpt-4o-mini";
+        public string? NewOpenAiApiKey { get; set; }
+        public bool ClearOpenAiApiKey { get; set; }
     }
 
     /// <summary>خيارات النماذج لقائمة الاختيار: حية من المزود أو احتياطية مع سبب واضح.</summary>

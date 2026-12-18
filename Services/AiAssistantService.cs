@@ -6,7 +6,7 @@ namespace YKCoatings.Services
 {
     /// <summary>
     /// المساعد الذكي: أسئلة قراءة فقط فوق بيانات النظام بأدوات مُعرّفة مسبقًا.
-    /// مزودان متوافقان مع واجهة OpenAI: Mistral أساسي وCloudflare Workers AI احتياطي
+    /// ثلاثة مزودين متوافقين مع واجهة OpenAI: Cloudflare Workers AI أساسي، وMistral وOpenAI احتياطيان
     /// (قابل للعكس من الإعدادات). المفاتيح خادمية فقط: لا تصل للمتصفح ولا تُسجل.
     /// </summary>
     public sealed class AiAssistantService : BaseDbService
@@ -14,6 +14,14 @@ namespace YKCoatings.Services
         public const string ModuleCode = "SCR_AI";
         private const string SettingsModuleCode = "SCR_SETTINGS";
         private const int MaxToolRounds = 3;
+        private const string DefaultCloudflareModel = "@cf/qwen/qwen3.8-27b";
+
+        /// <summary>نماذج Cloudflare متقاعدة أعادتها القائمة الاحتياطية القديمة (410 عند الاستدعاء).</summary>
+        private static readonly string[] RetiredCloudflareModels =
+        {
+            "@cf/meta/llama-3.1-8b-instruct",
+            "@cf/mistral/mistral-7b-instruct-v0.2"
+        };
 
         private readonly ModuleAuthorizationService _authorization;
         private readonly UserSessionService _userSession;
@@ -39,12 +47,15 @@ namespace YKCoatings.Services
         {
             "AiEnabled", "AiPrimaryProvider", "AiFallbackEnabled",
             "AiMistralApiKey", "AiMistralModel",
-            "AiCloudflareApiKey", "AiCloudflareAccountId", "AiCloudflareModel"
+            "AiCloudflareApiKey", "AiCloudflareAccountId", "AiCloudflareModel",
+            "AiOpenAiApiKey", "AiOpenAiModel"
         };
 
         public static bool IsSecretSettingKey(string? key) =>
             string.Equals(key, "AiMistralApiKey", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, "AiCloudflareApiKey", StringComparison.OrdinalIgnoreCase);
+            || string.Equals(key, "AiCloudflareApiKey", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, "AiCloudflareAccountId", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, "AiOpenAiApiKey", StringComparison.OrdinalIgnoreCase);
 
         private async Task<AiSettingsDto> LoadSettingsAsync()
         {
@@ -67,16 +78,23 @@ SELECT SettingKey, SettingValue FROM dbo.SystemSettings WHERE SettingKey IN @Key
             return new AiSettingsDto
             {
                 Enabled = ReadBool("AiEnabled", false),
-                PrimaryProvider = string.Equals(Read("AiPrimaryProvider"), "Cloudflare",
-                    StringComparison.OrdinalIgnoreCase) ? "Cloudflare" : "Mistral",
-                FallbackEnabled = ReadBool("AiFallbackEnabled", true),
+                PrimaryProvider = NormalizeProvider(Read("AiPrimaryProvider")),
+                FallbackEnabled = ReadBool("AiFallbackEnabled", false),
                 MistralApiKey = Read("AiMistralApiKey"),
                 MistralModel = Read("AiMistralModel", "mistral-small-latest"),
                 CloudflareApiKey = Read("AiCloudflareApiKey"),
                 CloudflareAccountId = Read("AiCloudflareAccountId"),
-                CloudflareModel = Read("AiCloudflareModel", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+                CloudflareModel = Read("AiCloudflareModel", DefaultCloudflareModel),
+                OpenAiApiKey = Read("AiOpenAiApiKey"),
+                OpenAiModel = Read("AiOpenAiModel", "gpt-4o-mini")
             };
         }
+
+        /// <summary>المزود الأساسي: Cloudflare افتراضيًا، أو Mistral، أو OpenAI.</summary>
+        private static string NormalizeProvider(string? provider) =>
+            string.Equals(provider?.Trim(), "Mistral", StringComparison.OrdinalIgnoreCase) ? "Mistral"
+            : string.Equals(provider?.Trim(), "OpenAI", StringComparison.OrdinalIgnoreCase) ? "OpenAI"
+            : "Cloudflare";
 
         private static string Suffix(string key) =>
             key.Length <= 4 ? string.Empty : key[^4..];
@@ -95,9 +113,13 @@ SELECT SettingKey, SettingValue FROM dbo.SystemSettings WHERE SettingKey IN @Key
                 MistralKeySet = s.MistralConfigured,
                 MistralKeySuffix = Suffix(s.MistralApiKey),
                 CloudflareModel = s.CloudflareModel,
-                CloudflareAccountId = s.CloudflareAccountId,
+                CloudflareAccountIdSet = !string.IsNullOrWhiteSpace(s.CloudflareAccountId),
+                CloudflareAccountIdSuffix = Suffix(s.CloudflareAccountId),
                 CloudflareKeySet = !string.IsNullOrWhiteSpace(s.CloudflareApiKey),
-                CloudflareKeySuffix = Suffix(s.CloudflareApiKey)
+                CloudflareKeySuffix = Suffix(s.CloudflareApiKey),
+                OpenAiModel = s.OpenAiModel,
+                OpenAiKeySet = s.OpenAiConfigured,
+                OpenAiKeySuffix = Suffix(s.OpenAiApiKey)
             };
         }
 
@@ -109,14 +131,14 @@ SELECT SettingKey, SettingValue FROM dbo.SystemSettings WHERE SettingKey IN @Key
             var updates = new Dictionary<string, string>
             {
                 ["AiEnabled"] = dto.Enabled ? "1" : "0",
-                ["AiPrimaryProvider"] = string.Equals(dto.PrimaryProvider, "Cloudflare",
-                    StringComparison.OrdinalIgnoreCase) ? "Cloudflare" : "Mistral",
+                ["AiPrimaryProvider"] = NormalizeProvider(dto.PrimaryProvider),
                 ["AiFallbackEnabled"] = dto.FallbackEnabled ? "1" : "0",
                 ["AiMistralModel"] = string.IsNullOrWhiteSpace(dto.MistralModel)
                     ? "mistral-small-latest" : dto.MistralModel.Trim(),
                 ["AiCloudflareModel"] = string.IsNullOrWhiteSpace(dto.CloudflareModel)
-                    ? "@cf/meta/llama-3.3-70b-instruct-fp8-fast" : dto.CloudflareModel.Trim(),
-                ["AiCloudflareAccountId"] = dto.CloudflareAccountId?.Trim() ?? string.Empty
+                    ? DefaultCloudflareModel : dto.CloudflareModel.Trim(),
+                ["AiOpenAiModel"] = string.IsNullOrWhiteSpace(dto.OpenAiModel)
+                    ? "gpt-4o-mini" : dto.OpenAiModel.Trim()
             };
             // لصق المفتاح قد يحمل مسافات أو أسطرًا زائدة؛ المفاتيح بلا مسافات أصلًا.
             static string CleanKey(string? key) =>
@@ -127,6 +149,13 @@ SELECT SettingKey, SettingValue FROM dbo.SystemSettings WHERE SettingKey IN @Key
             if (dto.ClearCloudflareApiKey) updates["AiCloudflareApiKey"] = string.Empty;
             else if (!string.IsNullOrWhiteSpace(dto.NewCloudflareApiKey))
                 updates["AiCloudflareApiKey"] = CleanKey(dto.NewCloudflareApiKey);
+            // معرف الحساب يعامل معاملة المفتاح: فارغ يعني الإبقاء على المحفوظ.
+            if (dto.ClearCloudflareAccountId) updates["AiCloudflareAccountId"] = string.Empty;
+            else if (!string.IsNullOrWhiteSpace(dto.NewCloudflareAccountId))
+                updates["AiCloudflareAccountId"] = CleanKey(dto.NewCloudflareAccountId);
+            if (dto.ClearOpenAiApiKey) updates["AiOpenAiApiKey"] = string.Empty;
+            else if (!string.IsNullOrWhiteSpace(dto.NewOpenAiApiKey))
+                updates["AiOpenAiApiKey"] = CleanKey(dto.NewOpenAiApiKey);
 
             using var connection = CreateConnection();
             foreach (var (key, value) in updates)
@@ -152,7 +181,7 @@ ELSE
                 if (!await _authorization.HasCurrentUserPermissionAsync(ModuleCode, p => p.CanView))
                     return false;
                 var settings = await LoadSettingsAsync();
-                return settings.Enabled && (settings.MistralConfigured || settings.CloudflareConfigured);
+                return settings.Enabled && (settings.CloudflareConfigured || settings.MistralConfigured || settings.OpenAiConfigured);
             }
             catch
             {
@@ -175,11 +204,19 @@ ELSE
                     new JsonObject { ["role"] = "user", ["content"] = "Reply with the single word: OK" }
                 };
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                // اختبار بسيط بلا أدوات. الحد ليس صغيرًا: نماذج التفكير قد تستهلك
+                // حدًا ضئيلًا في التفكير وتعيد محتوى فارغًا رغم نجاح الاتصال.
                 var result = await _providerClient.CompleteAsync(
-                    provider, apiKey, settings.CloudflareAccountId, model, messages, null, cts.Token);
-                return string.IsNullOrWhiteSpace(result.Content)
-                    ? (false, $"وصل رد فارغ من مزود {provider}.")
-                    : (true, $"الاتصال بمزود {provider} ناجح، والنموذج {model} يستجيب.");
+                    provider, apiKey, settings.CloudflareAccountId, model, messages, null, cts.Token,
+                    maxTokens: 1024);
+                // رد HTTP ناجح بخيار واحد يكفي لإثبات الاتصال، ولو كان المحتوى
+                // فارغًا لأن النموذج فكّر وانقطع عند الحد.
+                var reachable = !string.IsNullOrWhiteSpace(result.Content)
+                    || result.HasReasoningContent
+                    || !string.IsNullOrWhiteSpace(result.FinishReason);
+                return reachable
+                    ? (true, $"الاتصال ناجح: مزود {provider} والنموذج {model} يستجيب.")
+                    : (false, $"وصل رد فارغ من مزود {provider}.");
             }
             catch (Exception ex)
             {
@@ -195,12 +232,23 @@ ELSE
             "open-mistral-nemo", "codestral-latest"
         };
 
+        // نماذج نصية مجانية مجرّبة لدى Cloudflare (ديسمبر 2026)؛
+        // المتقاعدة منها أزيلت حتى لا تختار فترفض بـ410.
         private static readonly string[] CloudflareFallbackModels =
         {
+            "@cf/qwen/qwen3.8-27b",
+            "@cf/openai/gpt-oss-120b",
+            "@cf/openai/gpt-oss-20b",
+            "@cf/meta/llama-4-scout-17b-16e-instruct",
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            "@cf/meta/llama-3.1-8b-instruct",
-            "@cf/qwen/qwen2.5-coder-32b-instruct",
-            "@cf/mistral/mistral-7b-instruct-v0.2"
+            "@cf/mistralai/mistral-small-3.1-24b-instruct",
+            "@cf/google/gemma-4-26b-a4b-it",
+            "@cf/qwen/qwen2.5-coder-32b-instruct"
+        };
+
+        private static readonly string[] OpenAiFallbackModels =
+        {
+            "gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini"
         };
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, List<string> Models)>
@@ -217,7 +265,9 @@ ELSE
             var isCloudflare = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase);
             var settings = await LoadSettingsAsync();
             var (apiKey, savedModel, configured) = ProviderConfig(settings, provider);
-            var fallback = (isCloudflare ? CloudflareFallbackModels : MistralFallbackModels).ToList();
+            var fallback = (isCloudflare ? CloudflareFallbackModels
+                : string.Equals(provider, "OpenAI", StringComparison.OrdinalIgnoreCase)
+                    ? OpenAiFallbackModels : MistralFallbackModels).ToList();
 
             AiModelOptionsDto Result(List<string> models, bool fromProvider, string? note)
             {
@@ -225,6 +275,12 @@ ELSE
                 if (!string.IsNullOrWhiteSpace(savedModel)
                     && !list.Contains(savedModel, StringComparer.OrdinalIgnoreCase))
                     list.Insert(0, savedModel);
+                if (isCloudflare && RetiredCloudflareModels.Contains(
+                        savedModel, StringComparer.OrdinalIgnoreCase))
+                {
+                    var warning = $"النموذج المحفوظ «{savedModel}» متقاعد لدى Cloudflare؛ اختر نموذجًا آخر من القائمة ثم احفظ.";
+                    note = string.IsNullOrWhiteSpace(note) ? warning : $"{warning} {note}";
+                }
                 return new AiModelOptionsDto { Models = list, FromProvider = fromProvider, Note = note };
             }
 
@@ -255,9 +311,12 @@ ELSE
 
         private static (string ApiKey, string Model, bool Configured) ProviderConfig(
             AiSettingsDto settings, string provider) =>
-            string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase)
-                ? (settings.CloudflareApiKey, settings.CloudflareModel, settings.CloudflareConfigured)
-                : (settings.MistralApiKey, settings.MistralModel, settings.MistralConfigured);
+            NormalizeProvider(provider) switch
+            {
+                "Cloudflare" => (settings.CloudflareApiKey, settings.CloudflareModel, settings.CloudflareConfigured),
+                "OpenAI" => (settings.OpenAiApiKey, settings.OpenAiModel, settings.OpenAiConfigured),
+                _ => (settings.MistralApiKey, settings.MistralModel, settings.MistralConfigured)
+            };
 
         // ===== السؤال والإجابة =====
 
@@ -296,7 +355,15 @@ ELSE
 
             var providers = new List<string> { settings.PrimaryProvider };
             if (settings.FallbackEnabled)
-                providers.Add(settings.PrimaryProvider == "Mistral" ? "Cloudflare" : "Mistral");
+            {
+                // الاحتياطي: بقية المزودين المهيئين بترتيب ثابت.
+                foreach (var candidate in new[] { "Cloudflare", "Mistral", "OpenAI" })
+                {
+                    if (candidate != settings.PrimaryProvider
+                        && ProviderConfig(settings, candidate).Configured)
+                        providers.Add(candidate);
+                }
+            }
 
             var ctx = await _tools.BuildContextAsync();
             var toolDefinitions = _tools.BuildToolDefinitions(ctx);
@@ -350,12 +417,15 @@ ELSE
             messages.Add(new JsonObject { ["role"] = "user", ["content"] = question });
 
             var digitGuardRetried = false;
+            var emptyReplyRetried = false;
+            var maxTokens = 4096;
             for (var round = 0; round <= MaxToolRounds; round++)
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 var result = await _providerClient.CompleteAsync(
                     provider, apiKey, cloudflareAccountId, model,
-                    messages, toolDefinitions.Count > 0 ? toolDefinitions : null, cts.Token);
+                    messages, toolDefinitions.Count > 0 ? toolDefinitions : null, cts.Token,
+                    maxTokens: maxTokens);
 
                 if (result.ToolCalls.Count == 0)
                 {
@@ -375,7 +445,20 @@ ELSE
                         continue;
                     }
                     if (answer.Length == 0)
+                    {
+                        // نموذج تفكير استهلك الحد في التفكير وانقطع قبل الإجابة:
+                        // إعادة واحدة بحد أعلى. نص التفكير نفسه لا يُعرض أبدًا كإجابة.
+                        if (!emptyReplyRetried
+                            && (result.HasReasoningContent
+                                || string.Equals(result.FinishReason, "length", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            emptyReplyRetried = true;
+                            maxTokens = 8192;
+                            round--;
+                            continue;
+                        }
                         throw new AiProviderUnavailableException($"وصل رد فارغ من مزود {provider}.");
+                    }
                     return answer;
                 }
 

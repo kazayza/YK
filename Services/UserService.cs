@@ -717,6 +717,7 @@ public async Task SaveUserPermissionsAsync(int userId, List<UserPermissionEditDt
 {
     await RequireCurrentUserAdminPermissionAsync(p => p.CanEdit, "ليس لديك صلاحية حفظ صلاحيات المستخدمين.");
     using var connection = CreateConnection();
+    await connection.OpenAsync();
     using var transaction = connection.BeginTransaction();
 
     try

@@ -114,12 +114,12 @@ namespace YKCoatings.Services
             if (canSales)
             {
                 tableRows.Add(new object?[] { "صافي المبيعات", k.NetSales, k.NetSalesPrev, Change(k.NetSales, k.NetSalesPrev), "معتمد فقط، بعد المرتجعات، بالعملة المحلية" });
-                summary.Add(new ReportSummaryCard("صافي مبيعات الفترة", k.NetSales));
+                summary.Add(new ReportSummaryCard("صافي مبيعات الفترة (ج.م)", k.NetSales));
             }
             if (canPurchases)
             {
                 tableRows.Add(new object?[] { "صافي المشتريات", k.NetPurchases, k.NetPurchasesPrev, Change(k.NetPurchases, k.NetPurchasesPrev), "معتمد فقط، بعد مرتجعات الشراء، بالعملة المحلية" });
-                summary.Add(new ReportSummaryCard("صافي مشتريات الفترة", k.NetPurchases));
+                summary.Add(new ReportSummaryCard("صافي مشتريات الفترة (ج.م)", k.NetPurchases));
             }
             if (canProduction)
             {
@@ -129,37 +129,44 @@ namespace YKCoatings.Services
             if (canCash)
             {
                 tableRows.Add(new object?[] { "النقدية والبنوك (حاليًا)", k.CashAndBank, null, null, "أرصدة الخزائن والحسابات البنكية النشطة الآن" });
-                summary.Add(new ReportSummaryCard("النقدية والبنوك الآن", k.CashAndBank));
+                summary.Add(new ReportSummaryCard("النقدية والبنوك الآن (ج.م)", k.CashAndBank));
             }
             if (canCustAging)
             {
                 tableRows.Add(new object?[] { "ذمم العملاء", k.Receivables, null, null, $"منها متأخر عن الاستحقاق: {k.ReceivablesOverdue:#,##0.00}" });
-                summary.Add(new ReportSummaryCard("ذمم العملاء", k.Receivables, hint: $"متأخر: {k.ReceivablesOverdue:#,##0}"));
+                summary.Add(new ReportSummaryCard("ذمم العملاء (ج.م)", k.Receivables, hint: $"متأخر: {k.ReceivablesOverdue:#,##0}"));
             }
             if (canSupAging)
                 tableRows.Add(new object?[] { "ذمم الموردين", k.Payables, null, null, "كما في أرصدة النظام الحالية" });
             if (canCheques)
                 tableRows.Add(new object?[] { "شيكات مستحقة خلال 7 أيام", k.ChequesDueSoon, null, null, "غير محصلة وغير مرتدة" });
             if (canReorder)
-                tableRows.Add(new object?[] { "أصناف تحت حد إعادة الطلب", (decimal)k.BelowReorder, null, null, "من الأصناف المحدد لها حد إعادة طلب" });
+                tableRows.Add(new object?[] { "أصناف تحت حد إعادة الطلب (عدد)", k.BelowReorder, null, null, "من الأصناف المحدد لها حد إعادة طلب" });
             if (canPurchaseOpen)
-                tableRows.Add(new object?[] { "مستندات شراء معلقة", (decimal)k.PendingPurchaseDocs, null, null, "طلبات معتمدة لم تُنفذ + استلامات غير مفوترة" });
+                tableRows.Add(new object?[] { "مستندات شراء معلقة (عدد)", k.PendingPurchaseDocs, null, null, "طلبات معتمدة لم تُنفذ + استلامات غير مفوترة" });
+
+            // عمود التغير يظهر فقط إن وجدت قيمة تغير حقيقية واحدة على الأقل.
+            var showChange = tableRows.Any(r => r[3] is not null);
+            var columns = new List<ReportColumn>
+            {
+                new("المؤشر", width: 34),
+                new("الفترة الحالية (ج.م)", ReportColumnKind.Money),
+                new("الفترة السابقة (ج.م)", ReportColumnKind.Money)
+            };
+            if (showChange) columns.Add(new("التغير", ReportColumnKind.Percent));
+            columns.Add(new("ملحوظة", width: 44));
+            var displayRows = showChange
+                ? tableRows
+                : tableRows.Select(r => new object?[] { r[0], r[1], r[2], r[4] }).ToList();
 
             var effectiveFilter = new ReportFilter { From = from, To = to };
             return Table("لوحة المؤشرات التنفيذية", effectiveFilter,
                 "المقارنة بالفترة السابقة المساوية في عدد الأيام. كل مؤشر يظهر فقط لمن يملك صلاحية تقريره المصدر؛ "
                 + "إن غاب مؤشر فسببه الصلاحية لا البيانات. الذمم والنقدية أرصدة حالية لا ترتبط بالفترة.",
-                new List<ReportColumn>
-                {
-                    new("المؤشر", width: 34),
-                    new("الفترة الحالية", ReportColumnKind.Money),
-                    new("الفترة السابقة", ReportColumnKind.Money),
-                    new("التغير", ReportColumnKind.Percent),
-                    new("ملحوظة", width: 44)
-                },
-                tableRows,
+                columns,
+                displayRows,
                 summary: summary,
-                filterText: $"المقارنة: من {prevFrom:yyyy-MM-dd} إلى {prevTo:yyyy-MM-dd}");
+                filterText: $"الفترة السابقة: من {prevFrom:yyyy-MM-dd} إلى {prevTo:yyyy-MM-dd}");
         }
     }
 }

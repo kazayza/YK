@@ -180,6 +180,9 @@ namespace YKCoatings.Models
         public static string Value(object? value, ReportColumnKind kind)
         {
             if (value is null) return "—";
+            // الأعداد (int/long) تظهر بلا كسور حتى في أعمدة المبالغ، كأصناف تحت الحد.
+            if ((value is int || value is long) && kind is ReportColumnKind.Money or ReportColumnKind.Quantity)
+                return Convert.ToInt64(value).ToString("#,##0");
             return kind switch
             {
                 ReportColumnKind.Money => Convert.ToDecimal(value).ToString("#,##0.00"),

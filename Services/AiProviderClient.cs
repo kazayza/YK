@@ -17,6 +17,10 @@ namespace YKCoatings.Services
     public sealed class AiCompletionResult
     {
         public string? Content { get; set; }
+        /// <summary>وصل محتوى تفكير (reasoning) دون إجابة ظاهرة — نماذج التفكير قد تستهلك الحد كله في التفكير.</summary>
+        public bool HasReasoningContent { get; set; }
+        /// <summary>سبب إنهاء الرد كما أرسله المزود (stop/length/tool_calls...).</summary>
+        public string? FinishReason { get; set; }
         public List<AiToolCall> ToolCalls { get; } = new();
         /// <summary>رسالة المساعد الخام لإعادتها في الجولة التالية عند وجود استدعاءات أدوات.</summary>
         public JsonObject? RawAssistantMessage { get; set; }
@@ -37,7 +41,7 @@ namespace YKCoatings.Services
     }
 
     /// <summary>
-    /// عميل موحد لواجهة Chat Completions المتوافقة مع OpenAI لدى Mistral وCloudflare Workers AI.
+    /// عميل موحد لواجهة Chat Completions المتوافقة مع OpenAI لدى Cloudflare Workers AI وMistral وOpenAI.
     /// المفاتيح تمرر خادميًا فقط ولا تُسجل في أي سجل.
     /// </summary>
     public sealed class AiProviderClient
@@ -52,18 +56,22 @@ namespace YKCoatings.Services
         public static string BaseUrlFor(string provider, string cloudflareAccountId) =>
             string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase)
                 ? $"https://api.cloudflare.com/client/v4/accounts/{Uri.EscapeDataString(cloudflareAccountId.Trim())}/ai/v1"
-                : "https://api.mistral.ai/v1";
+                : string.Equals(provider, "OpenAI", StringComparison.OrdinalIgnoreCase)
+                    ? "https://api.openai.com/v1"
+                    : "https://api.mistral.ai/v1";
 
         public async Task<AiCompletionResult> CompleteAsync(
             string provider, string apiKey, string cloudflareAccountId, string model,
-            JsonArray messages, JsonArray? tools, CancellationToken cancellationToken)
+            JsonArray messages, JsonArray? tools, CancellationToken cancellationToken,
+            int maxTokens = 4096)
         {
             var payload = new JsonObject
             {
                 ["model"] = model,
                 ["messages"] = messages.DeepClone(),
                 ["temperature"] = 0.2,
-                ["max_tokens"] = 900
+                // صريح دائمًا: بعض نماذج Cloudflare تقف عند 256 رمزًا إن غاب.
+                ["max_tokens"] = maxTokens
             };
             if (tools is { Count: > 0 })
             {
@@ -91,20 +99,26 @@ namespace YKCoatings.Services
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (!response.IsSuccessStatusCode)
-                    // لا نعرض جسم الرد للمستخدم ولا نسجله؛ قد يحمل تفاصيل لا تخصه.
-                    throw DescribeError(provider, model, response.StatusCode);
+                    throw DescribeError(provider, model, response.StatusCode, body, apiKey);
 
                 return ParseCompletion(body, provider);
             }
         }
 
-        /// <summary>قائمة النماذج المتاحة للحساب لدى المزود، بالمفتاح المحفوظ خادميًا.</summary>
+        /// <summary>
+        /// قائمة النماذج المتاحة للحساب لدى المزود، بالمفتاح المحفوظ خادميًا.
+        /// Mistral: GET /v1/models. أما Cloudflare فلا يوجد لديه هذا المسار في
+        /// الواجهة المتوافقة (405)؛ كتالوجه الحقيقي /ai/models/search.
+        /// </summary>
         public async Task<List<string>> ListModelsAsync(
             string provider, string apiKey, string cloudflareAccountId,
             CancellationToken cancellationToken)
         {
-            using var request = new HttpRequestMessage(
-                HttpMethod.Get, BaseUrlFor(provider, cloudflareAccountId) + "/models");
+            var isCloudflare = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase);
+            var url = isCloudflare
+                ? $"https://api.cloudflare.com/client/v4/accounts/{Uri.EscapeDataString(cloudflareAccountId.Trim())}/ai/models/search?task=Text%20Generation&per_page=100"
+                : BaseUrlFor(provider, cloudflareAccountId) + "/models";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
 
             var client = _httpClientFactory.CreateClient("AiAssistant");
@@ -122,20 +136,41 @@ namespace YKCoatings.Services
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (!response.IsSuccessStatusCode)
-                    throw DescribeError(provider, null, response.StatusCode);
+                    throw DescribeError(provider, null, response.StatusCode, body, apiKey);
 
                 JsonObject? root;
                 try { root = JsonNode.Parse(body) as JsonObject; }
                 catch { root = null; }
 
                 var models = new List<string>();
-                if (root?["data"] is JsonArray data)
+                if (isCloudflare)
                 {
+                    // الشكل: { result: [ { name: "@cf/...", task: { name: "Text Generation" }, ... } ] }
+                    if (root?["result"] is JsonArray result)
+                    {
+                        foreach (var node in result)
+                        {
+                            if (node is not JsonObject item || IsDeprecated(item)) continue;
+                            var taskName = (item["task"] as JsonObject)?["name"]?.GetValue<string>();
+                            if (!string.IsNullOrWhiteSpace(taskName)
+                                && !string.Equals(taskName.Trim(), "Text Generation", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            var name = item["name"]?.GetValue<string>()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(name) && !models.Contains(name))
+                                models.Add(name);
+                        }
+                    }
+                }
+                else if (root?["data"] is JsonArray data)
+                {
+                    var isOpenAi = string.Equals(provider, "OpenAI", StringComparison.OrdinalIgnoreCase);
                     foreach (var node in data)
                     {
                         var id = (node as JsonObject)?["id"]?.GetValue<string>()?.Trim();
-                        if (!string.IsNullOrWhiteSpace(id) && !models.Contains(id))
-                            models.Add(id);
+                        if (string.IsNullOrWhiteSpace(id) || models.Contains(id)) continue;
+                        // قائمة OpenAI تحمل كل الأنواع؛ نبقي نماذج المحادثة gpt فقط.
+                        if (isOpenAi && !IsOpenAiChatModel(id)) continue;
+                        models.Add(id);
                     }
                 }
                 if (models.Count == 0)
@@ -146,32 +181,126 @@ namespace YKCoatings.Services
             }
         }
 
-        private static Exception DescribeError(string provider, string? model, HttpStatusCode status)
+        private static bool IsOpenAiChatModel(string id)
+        {
+            if (!id.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase)) return false;
+            string[] excluded = { "audio", "realtime", "transcribe", "tts", "image", "search" };
+            return !excluded.Any(part => id.Contains(part, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool IsDeprecated(JsonObject item)
+        {
+            static bool Truthy(JsonNode? node) => node switch
+            {
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                JsonValue v when v.TryGetValue<string>(out var text) =>
+                    string.Equals(text.Trim(), "true", StringComparison.OrdinalIgnoreCase),
+                _ => false
+            };
+            if (Truthy(item["deprecated"])) return true;
+            if (item["properties"] is JsonArray properties)
+            {
+                foreach (var node in properties)
+                {
+                    if (node is not JsonObject property) continue;
+                    var id = property["property_id"]?.GetValue<string>()
+                             ?? property["name"]?.GetValue<string>();
+                    if (string.Equals(id?.Trim(), "deprecated", StringComparison.OrdinalIgnoreCase)
+                        && Truthy(property["value"]))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static Exception DescribeError(
+            string provider, string? model, HttpStatusCode status, string body, string apiKey)
         {
             var code = (int)status;
+            var detail = ProviderDetail(body, apiKey);
+            var suffix = detail is null ? string.Empty : $" (تفاصيل المزود: {detail})";
+            var isCloudflare = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase);
             if (status == HttpStatusCode.TooManyRequests)
                 return new AiProviderUnavailableException(
-                    $"بلغ مزود {provider} حد الاستخدام المؤقت (429)؛ انتظر قليلًا ثم أعد المحاولة.");
+                    $"بلغ مزود {provider} حد الاستخدام (429)؛ انتظر ثم أعد المحاولة.{suffix}");
             if (code >= 500 || status == HttpStatusCode.RequestTimeout)
                 return new AiProviderUnavailableException(
-                    $"مزود {provider} غير متاح حاليًا ({code})؛ أعد المحاولة لاحقًا.");
+                    $"مزود {provider} غير متاح حاليًا ({code})؛ أعد المحاولة لاحقًا.{suffix}");
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                var hint = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase)
-                    ? "تأكد من صحة المفتاح ومعرف الحساب، وأن للمفتاح صلاحية Workers AI."
-                    : "تأكد أن المفتاح منسوخ كاملًا دون مسافات، وأن الخطة المجانية مفعلة في لوحة تحكم Mistral بعد تأكيد رقم الهاتف؛ وإن استمر الرفض أنشئ مفتاحًا جديدًا من قسم API Keys.";
+                var hint = isCloudflare
+                    ? "تأكد من المفتاح ومعرف الحساب، وأن للمفتاح صلاحية Workers AI بدرجتي Read وEdit على هذا الحساب؛ صلاحية القراءة وحدها لا تكفي للتشغيل."
+                    : string.Equals(provider, "OpenAI", StringComparison.OrdinalIgnoreCase)
+                        ? "تأكد أن المفتاح منسوخ كاملًا دون مسافات، وأن لحساب OpenAI رصيد API مدفوعًا؛ اشتراك ChatGPT لا يشمله."
+                        : "تأكد أن المفتاح منسوخ كاملًا دون مسافات، وأن خطة Mistral المدفوعة مفعلة؛ وإن استمر الرفض أنشئ مفتاحًا جديدًا من قسم API Keys.";
                 return new AiProviderRequestException(code,
-                    $"رفض مزود {provider} المفتاح ({code}): المفتاح غير صحيح أو منتهٍ أو لم تُفعَّل الخطة بعد. {hint}");
+                    $"رفض مزود {provider} المفتاح أو الصلاحية ({code}). {hint}{suffix}");
             }
+            if (code == 410)
+                return new AiProviderRequestException(code,
+                    $"النموذج «{model}» متقاعد لدى مزود {provider} ولم يعد متاحًا (410)؛ اختر نموذجًا آخر من القائمة ثم احفظ واختبر.{suffix}");
             if (status == HttpStatusCode.NotFound)
                 return new AiProviderRequestException(code, model is null
-                    ? $"لم يجد مزود {provider} الخدمة المطلوبة (404)؛ تحقق من معرف الحساب إن كان المزود Cloudflare."
-                    : $"النموذج «{model}» غير موجود لدى مزود {provider} (404)؛ اختر نموذجًا آخر من القائمة ثم احفظ واختبر.");
+                    ? $"لم يجد مزود {provider} الخدمة المطلوبة (404)؛ تحقق من معرف الحساب إن كان المزود Cloudflare.{suffix}"
+                    : $"النموذج «{model}» غير موجود لدى مزود {provider} (404)؛ اختر نموذجًا آخر من القائمة ثم احفظ واختبر.{suffix}");
             if (status == HttpStatusCode.BadRequest)
                 return new AiProviderRequestException(code,
-                    $"رفض مزود {provider} الطلب (400)؛ غالبًا النموذج المختار غير متاح لحسابك أو خطتك، فاختر نموذجًا آخر من القائمة ثم احفظ واختبر.");
+                    $"رفض مزود {provider} الطلب (400)؛ غالبًا النموذج المختار غير متاح لحسابك أو لا يدعم الأدوات، فاختر نموذجًا آخر من القائمة ثم احفظ واختبر.{suffix}");
             return new AiProviderRequestException(code,
-                $"رفض مزود {provider} الطلب ({code}). تحقق من المفتاح والنموذج المختار في الإعدادات.");
+                $"رفض مزود {provider} الطلب ({code}). تحقق من المفتاح والنموذج المختار في الإعدادات.{suffix}");
+        }
+
+        /// <summary>
+        /// رمز خطأ المزود ورسالته القصيرة من جسم الرد، لتشخيص السبب دون تخمين.
+        /// يدعم شكل Cloudflare ‏(errors[]) وشكل OpenAI ‏(error). لا يمر المفتاح أبدًا.
+        /// </summary>
+        private static string? ProviderDetail(string body, string apiKey)
+        {
+            JsonObject? root;
+            try { root = JsonNode.Parse(body) as JsonObject; }
+            catch { return null; }
+            if (root is null) return null;
+
+            string? code = null, message = null;
+            if (root["errors"] is JsonArray errors && errors.Count > 0
+                && errors[0] is JsonObject first)
+            {
+                code = NodeText(first["code"]);
+                message = NodeText(first["message"]);
+            }
+            else if (root["error"] is JsonObject error)
+            {
+                code = NodeText(error["code"]) ?? NodeText(error["type"]);
+                message = NodeText(error["message"]);
+            }
+            else
+            {
+                message = NodeText(root["message"]);
+            }
+
+            static string? NodeText(JsonNode? node) => node switch
+            {
+                JsonValue v when v.TryGetValue<string>(out var text) => text,
+                JsonValue v when v.TryGetValue<long>(out var number) => number.ToString(),
+                _ => null
+            };
+
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                code = code?.Replace(apiKey.Trim(), "***", StringComparison.Ordinal);
+                message = message?.Replace(apiKey.Trim(), "***", StringComparison.Ordinal);
+            }
+            message = string.IsNullOrWhiteSpace(message)
+                ? null
+                : string.Join(" ", message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (message is { Length: > 180 }) message = message[..180] + "…";
+            return (code, message) switch
+            {
+                (not null, not null) => $"{code} — {message}",
+                (not null, null) => code,
+                (null, not null) => message,
+                _ => null
+            };
         }
 
         private static AiCompletionResult ParseCompletion(string body, string provider)
@@ -180,15 +309,25 @@ namespace YKCoatings.Services
             try { root = JsonNode.Parse(body) as JsonObject; }
             catch { root = null; }
 
-            var message = root?["choices"]?[0]?["message"] as JsonObject;
-            if (message is null)
+            var choice = root?["choices"]?[0] as JsonObject;
+            if (choice is null)
                 throw new AiProviderUnavailableException($"رد غير مفهوم من مزود {provider}.");
+            var message = choice["message"] as JsonObject;
+
+            static string? TextOf(JsonNode? node) =>
+                node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
             var result = new AiCompletionResult
             {
-                Content = message["content"]?.GetValue<string>(),
-                RawAssistantMessage = (JsonObject)message.DeepClone()
+                Content = TextOf(message?["content"]),
+                // محتوى التفكير لا يُعرض للمستخدم أبدًا؛ وجوده فقط دليل أن النموذج وصل وفكّر.
+                HasReasoningContent =
+                    !string.IsNullOrWhiteSpace(TextOf(message?["reasoning_content"]))
+                    || !string.IsNullOrWhiteSpace(TextOf(message?["reasoning"])),
+                FinishReason = TextOf(choice["finish_reason"]),
+                RawAssistantMessage = message is null ? null : SanitizeAssistantMessage(message)
             };
+            if (message is null) return result;
 
             if (message["tool_calls"] is JsonArray calls)
             {
@@ -213,6 +352,48 @@ namespace YKCoatings.Services
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// رسالة المساعد كما تُعاد للمزود في جولة الأدوات التالية: الحقول القياسية
+        /// فقط. الحقول الزائدة التي تضيفها بعض النماذج (reasoning وغيره) قد
+        /// ترفضها واجهة Cloudflare المتوافقة بـ400 عند إعادة إرسالها.
+        /// </summary>
+        private static JsonObject SanitizeAssistantMessage(JsonObject message)
+        {
+            var clean = new JsonObject { ["role"] = "assistant" };
+            var content = message["content"] is JsonValue value
+                && value.TryGetValue<string>(out var text) ? text : null;
+            clean["content"] = content ?? string.Empty;
+            if (message["tool_calls"] is JsonArray calls && calls.Count > 0)
+            {
+                var cleanCalls = new JsonArray();
+                foreach (var node in calls)
+                {
+                    if (node is not JsonObject call) continue;
+                    var fn = call["function"] as JsonObject;
+                    var name = fn?["name"]?.GetValue<string>();
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var args = fn?["arguments"] switch
+                    {
+                        JsonValue v when v.TryGetValue<string>(out var argText) => argText,
+                        JsonObject o => o.ToJsonString(),
+                        _ => "{}"
+                    };
+                    cleanCalls.Add(new JsonObject
+                    {
+                        ["id"] = call["id"]?.GetValue<string>() ?? Guid.NewGuid().ToString("N"),
+                        ["type"] = "function",
+                        ["function"] = new JsonObject
+                        {
+                            ["name"] = name,
+                            ["arguments"] = args
+                        }
+                    });
+                }
+                if (cleanCalls.Count > 0) clean["tool_calls"] = cleanCalls;
+            }
+            return clean;
         }
     }
 }
