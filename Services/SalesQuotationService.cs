@@ -22,18 +22,20 @@ namespace YKCoatings.Services
         private readonly NotificationService _notifications;
         private readonly ModuleAuthorizationService _authorization;
         private readonly ILogger<SalesQuotationService> _logger;
+        private readonly SettingService _settings;
 
         public SalesQuotationService(
             IConfiguration configuration,
             AuditService audit,
             NotificationService notifications,
             ModuleAuthorizationService authorization,
-            ILogger<SalesQuotationService> logger) : base(configuration)
+            ILogger<SalesQuotationService> logger, SettingService settings) : base(configuration)
         {
             _audit = audit;
             _notifications = notifications;
             _authorization = authorization;
             _logger = logger;
+            _settings = settings;
         }
 
         private Task RequireQuotationPermissionAsync(
@@ -57,7 +59,7 @@ namespace YKCoatings.Services
             var quantity = NumberProjection(detailSchema, "qd", "CAST(0 AS decimal(18,4))", "Quantity");
             var unitPrice = NumberProjection(detailSchema, "qd", "CAST(0 AS decimal(18,4))", "UnitPrice");
             var discountRate = NumberProjection(detailSchema, "qd", "CAST(0 AS decimal(5,2))", "DiscountPercent");
-            var taxRate = NumberProjection(detailSchema, "qd", "CAST(14 AS decimal(5,2))", "TaxRate");
+            var taxRate = NumberProjection(detailSchema, "qd", "CAST(0 AS decimal(5,2))", "TaxRate");
             var grossLine = $"({quantity} * {unitPrice})";
             var discountLine = $"ROUND({grossLine} * {discountRate} / 100.0, 2)";
             var netLine = $"({grossLine} - {discountLine})";
@@ -164,7 +166,7 @@ WHERE sq.[QuotationID] = @ID";
             EnsureColumns(schema, DetailTable, "QuotationDetailID", "QuotationID", "LineNumber", "ItemID", "UnitID", "Quantity", "UnitPrice");
 
             var discount = NumberProjection(schema, "qd", "CAST(0 AS decimal(5,2))", "DiscountPercent");
-            var taxRate = NumberProjection(schema, "qd", "CAST(14 AS decimal(5,2))", "TaxRate");
+            var taxRate = NumberProjection(schema, "qd", "CAST(0 AS decimal(5,2))", "TaxRate");
             var notes = Projection(schema, "qd", "CAST(NULL AS nvarchar(200))", "Notes");
             var sql = $@"
 SELECT
@@ -227,6 +229,26 @@ ORDER BY qd.[LineNumber], qd.[QuotationDetailID]";
             if (header.ValidUntilDate.HasValue && header.ValidUntilDate.Value.Date < header.QuotationDate.Date)
                 throw new InvalidOperationException("تاريخ الصلاحية لا يمكن أن يسبق تاريخ العرض");
             ValidateDetails(details);
+
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            using (var checkConnection = CreateConnection())
+            {
+                await checkConnection.OpenAsync();
+                var preserveTax = false;
+                if (!isNew)
+                {
+                    preserveTax = await checkConnection.QueryFirstOrDefaultAsync<int>(@"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.SalesQuotations WHERE QuotationID=@ID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.SalesQuotationDetails WHERE QuotationID=@ID AND ISNULL(TaxRate,0) > 0
+) THEN 1 ELSE 0 END", new { ID = header.QuotationID }) == 1;
+                }
+                if (!taxSettings.Enabled && !preserveTax)
+                    foreach (var line in details) line.TaxRate = 0;
+                await PriceResolution.ValidateSalesLinesAsync(checkConnection, header.CustomerID, null, null, header.QuotationDate,
+                    details.Select(l => new PriceResolution.SalesLineForValidation(l.ItemID, l.UnitID, l.Quantity, l.UnitPrice, l.DiscountPercent)).ToList());
+            }
 
             if (isNew && string.IsNullOrWhiteSpace(header.QuotationNumber))
                 header.QuotationNumber = await GenerateQuotationNumberAsync();
@@ -380,6 +402,7 @@ ORDER BY qd.[LineNumber], qd.[QuotationDetailID]";
                     info.DetailCount = await connection.QueryFirstOrDefaultAsync<int>(
                         $"SELECT COUNT(1) FROM dbo.{DetailTable} WHERE [QuotationID]=@ID", new { ID = quotationId }, transaction);
                     if (info.DetailCount == 0) throw new InvalidOperationException("أضف صنفاً واحداً على الأقل قبل الإرسال للاعتماد");
+                    await ValidateStoredLinesAsync(connection, transaction, quotationId);
 
                     await UpdateWorkflowFieldsAsync(connection, transaction, headerSchema, quotationId, userId, 2, WorkflowAction.Submit, null);
                     transaction.Commit();
@@ -612,6 +635,8 @@ ORDER BY qd.[LineNumber], qd.[QuotationDetailID]";
             var details = await GetQuotationDetailsAsync(quotationId);
             var reportTotals = CalculateTotals(details);
             var grossTotal = Math.Round(details.Sum(x => x.Quantity * x.UnitPrice), 2, MidpointRounding.AwayFromZero);
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            var showTax = taxSettings.Enabled || reportTotals.TaxAmount > 0 || details.Any(d => d.TaxRate > 0);
             var html = new StringBuilder();
             html.Append(@"<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'><title>عرض سعر</title>
 <style>
@@ -632,17 +657,20 @@ section{padding:20px 30px}table{width:100%;border-collapse:collapse;font-size:12
             html.Append($"<div><span class='label'>العميل</span><span class='value'>{Html(header.CustomerNameAr)}</span></div>");
             html.Append($"<div><span class='label'>الحالة</span><span class='value'>{GetStatusName(header.QuotationStatus)}</span></div>");
             html.Append($"<div><span class='label'>كود العميل</span><span class='value'>{Html(header.CustomerCode)}</span></div>");
-            html.Append("</div><section><table><thead><tr><th>م</th><th>كود الصنف</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر الوحدة</th><th>خصم</th><th>ضريبة</th><th>الإجمالي</th></tr></thead><tbody>");
+            html.Append($"</div><section><table><thead><tr><th>م</th><th>كود الصنف</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>سعر الوحدة</th><th>خصم</th>{(showTax ? "<th>ضريبة</th>" : "")}<th>الإجمالي</th></tr></thead><tbody>");
             foreach (var line in details)
             {
-                html.Append($"<tr><td>{line.LineNumber}</td><td>{Html(line.ItemCode)}</td><td>{Html(line.ItemNameAr)}</td><td>{Html(line.UnitName)}</td><td>{line.Quantity:N2}</td><td>{line.UnitPrice:N2}</td><td>{line.DiscountAmount:N2}</td><td>{line.TaxAmount:N2}</td><td>{line.LineTotalWithTax:N2}</td></tr>");
+                html.Append($"<tr><td>{line.LineNumber}</td><td>{Html(line.ItemCode)}</td><td>{Html(line.ItemNameAr)}</td><td>{Html(line.UnitName)}</td><td>{line.Quantity:N2}</td><td>{line.UnitPrice:N2}</td><td>{line.DiscountAmount:N2}</td>{(showTax ? $"<td>{line.TaxAmount:N2}</td>" : "")}<td>{line.LineTotalWithTax:N2}</td></tr>");
             }
             html.Append("</tbody></table></section><div class='totals'>");
-            html.Append($"<div><span>الإجمالي قبل الخصم والضريبة</span><strong>{grossTotal:N2}</strong></div>");
+            html.Append($"<div><span>الإجمالي قبل الخصم{(showTax ? " والضريبة" : "")}</span><strong>{grossTotal:N2}</strong></div>");
             html.Append($"<div><span>الخصم</span><strong>{reportTotals.DiscountAmount:N2}</strong></div>");
-            html.Append($"<div><span>الإجمالي قبل الضريبة</span><strong>{reportTotals.SubTotal:N2}</strong></div>");
-            html.Append($"<div><span>الضريبة</span><strong>{reportTotals.TaxAmount:N2}</strong></div>");
-            html.Append($"<div class='grand'><span>الإجمالي شامل الضريبة</span><strong>{reportTotals.TotalAmount:N2} ج.م</strong></div></div>");
+            if (showTax)
+            {
+                html.Append($"<div><span>الإجمالي قبل الضريبة</span><strong>{reportTotals.SubTotal:N2}</strong></div>");
+                html.Append($"<div><span>الضريبة</span><strong>{reportTotals.TaxAmount:N2}</strong></div>");
+            }
+            html.Append($"<div class='grand'><span>الإجمالي{(showTax ? " شامل الضريبة" : "")}</span><strong>{reportTotals.TotalAmount:N2} ج.م</strong></div></div>");
             if (!string.IsNullOrWhiteSpace(header.Notes)) html.Append($"<div class='notes'><strong>ملاحظات</strong><br>{Html(header.Notes)}</div>");
             html.Append("<div class='footer'>تم إنشاء هذا المستند من نظام واي كي كوتينج.</div></main></body></html>");
 
@@ -694,6 +722,8 @@ section{padding:20px 30px}table{width:100%;border-collapse:collapse;font-size:12
                 if (info.QuotationStatus != expectedStatus)
                     throw new InvalidOperationException("تغيرت حالة العرض؛ حدّث الصفحة ثم أعد المحاولة");
 
+                if (action == WorkflowAction.Approve)
+                    await ValidateStoredLinesAsync(connection, transaction, quotationId);
                 await UpdateWorkflowFieldsAsync(connection, transaction, headerSchema, quotationId, userId, newStatus, action, rejectionReason);
                 transaction.Commit();
             }
@@ -827,6 +857,22 @@ WHERE sq.[QuotationID]=@ID";
             return values;
         }
 
+
+        private static async Task ValidateStoredLinesAsync(
+            SqlConnection connection, SqlTransaction transaction, int quotationId)
+        {
+            var header = await connection.QueryFirstOrDefaultAsync<(
+                int CustomerID, DateTime QuotationDate)>(
+                "SELECT CustomerID, QuotationDate FROM dbo.SalesQuotations WHERE QuotationID=@ID",
+                new { ID = quotationId }, transaction);
+            var lines = (await connection.QueryAsync<PriceResolution.SalesLineForValidation>(@"
+SELECT ItemID, UnitID, Quantity, UnitPrice, ISNULL(DiscountPercent,0) AS DiscountPercent
+FROM dbo.SalesQuotationDetails WHERE QuotationID=@ID",
+                new { ID = quotationId }, transaction)).ToList();
+            await PriceResolution.ValidateSalesLinesAsync(
+                connection, header.CustomerID, null, null, header.QuotationDate, lines, transaction);
+        }
+
         private static void ValidateOptionalFields(
             SalesQuotationHeaderDto header,
             IReadOnlyList<SalesQuotationDetailDto> details,
@@ -841,7 +887,7 @@ WHERE sq.[QuotationID]=@ID";
                 throw new InvalidOperationException("مخطط عروض الأسعار لا يحتوي على حقل للملاحظات؛ أزل الملاحظة أو حدّث المخطط");
             if (details.Any(x => x.DiscountPercent != 0) && !detailSchema.HasAny("DiscountPercent"))
                 throw new InvalidOperationException("مخطط تفاصيل العروض لا يحتوي على حقل لنسبة الخصم؛ لا يمكن حفظ الخصم بأمان");
-            if (details.Any(x => x.TaxRate != 14m) && !detailSchema.HasAny("TaxRate"))
+            if (details.Any(x => x.TaxRate != 0m) && !detailSchema.HasAny("TaxRate"))
                 throw new InvalidOperationException("مخطط تفاصيل العروض لا يحتوي على حقل لمعدل الضريبة؛ لا يمكن حفظ المعدل المختلف بأمان");
             if (details.Any(x => !string.IsNullOrWhiteSpace(x.Notes)) && !detailSchema.HasAny("Notes", "Remarks"))
                 throw new InvalidOperationException("مخطط تفاصيل العروض لا يحتوي على حقل لملاحظات السطر");
@@ -855,7 +901,7 @@ WHERE sq.[QuotationID]=@ID";
                 if (line.ItemID <= 0) throw new InvalidOperationException($"اختر الصنف في السطر {index + 1}");
                 if (line.UnitID <= 0) throw new InvalidOperationException($"اختر الوحدة في السطر {index + 1}");
                 if (line.Quantity <= 0) throw new InvalidOperationException($"الكمية يجب أن تكون أكبر من صفر في السطر {index + 1}");
-                if (line.UnitPrice < 0) throw new InvalidOperationException($"السعر لا يمكن أن يكون سالباً في السطر {index + 1}");
+                if (line.UnitPrice <= 0) throw new InvalidOperationException($"سعر الوحدة يجب أن يكون أكبر من صفر في السطر {index + 1}");
                 if (line.DiscountPercent is < 0 or > 100) throw new InvalidOperationException($"نسبة الخصم يجب أن تكون بين 0 و100 في السطر {index + 1}");
                 if (line.TaxRate is < 0 or > 100) throw new InvalidOperationException($"معدل الضريبة يجب أن يكون بين 0 و100 في السطر {index + 1}");
             }

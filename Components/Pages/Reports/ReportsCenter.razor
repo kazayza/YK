@@ -1,0 +1,135 @@
+@page "/reports"
+@using YKCoatings.Models
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+@inject ILogger<ReportsCenter> Logger
+
+<PageTitle>مركز التقارير</PageTitle>
+
+@if (!UserSession.IsLoggedIn)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>يجب تسجيل الدخول</h4></div>
+}
+else
+{
+    <div class="rpt-center" dir="rtl">
+        <div class="luxury-header-hybrid">
+            <div class="lh-gold-line"></div>
+            <div class="lh-content">
+                <div class="lh-right">
+                    <div class="lh-logo-wrap"><img src="/images/yk-icon-gold.png" alt="YK" class="lh-logo" /></div>
+                    <div class="lh-text">
+                        <h2 class="lh-title">مركز التقارير</h2>
+                        <p class="lh-subtitle">تقارير المبيعات والمشتريات والمخزون والإنتاج والحسابات والموارد البشرية — تظهر بحسب صلاحيتك</p>
+                    </div>
+                </div>
+                <div class="lh-actions">
+                    <span class="lh-badge"><span class="lh-dot"></span>@visibleCount تقرير متاح لك</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="filter-luxury">
+            <div class="search-luxury">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                <input type="text" placeholder="ابحث عن تقرير..." @bind="searchText" @bind:event="oninput" />
+            </div>
+        </div>
+
+        @if (isLoading)
+        {
+            <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري تحميل التقارير...</p></div>
+        }
+        else if (visibleCount == 0)
+        {
+            <div class="no-access-luxury">
+                <h4>لا توجد تقارير ممنوحة لحسابك بعد</h4>
+                <p>اطلب من مدير النظام منحك صلاحية «عرض» على التقارير المطلوبة من شاشة إدارة الصلاحيات، بعد تشغيل سكربت تسجيل وحدة التقارير.</p>
+            </div>
+        }
+        else
+        {
+            @foreach (var group in VisibleGroups())
+            {
+                <section class="rpt-group">
+                    <h3 class="rpt-group-title">@group.Key</h3>
+                    <div class="rpt-grid">
+                        @foreach (var entry in group)
+                        {
+                            <button class="rpt-report-card" @onclick="() => Navigation.NavigateTo(entry.Route)">
+                                <span class="rpt-report-title">
+                                    @entry.Title
+                                    @if (entry.IsRestricted)
+                                    {
+                                        <span class="rpt-restricted">مقيد</span>
+                                    }
+                                </span>
+                                <span class="rpt-report-desc">@entry.Description</span>
+                                <span class="rpt-report-open">فتح التقرير ←</span>
+                            </button>
+                        }
+                    </div>
+                </section>
+            }
+            @if (!VisibleGroups().Any())
+            {
+                <div class="rpt-no-results">لا يوجد تقرير يطابق بحثك</div>
+            }
+        }
+    </div>
+}
+
+<style>
+    .rpt-center{display:flex;flex-direction:column;gap:18px;font-family:'Tajawal',sans-serif;max-width:1400px;margin:0 auto}
+    .rpt-group-title{font-size:1rem;font-weight:900;color:#0A0F1E;margin:0 0 10px;padding-right:10px;border-right:4px solid #D4AF37}
+    .rpt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+    .rpt-report-card{display:flex;flex-direction:column;gap:6px;text-align:right;background:#fff;border:1px solid #e8e2d0;border-radius:16px;padding:16px 18px;cursor:pointer;font-family:'Tajawal';transition:.2s;box-shadow:0 4px 16px rgba(0,0,0,.04)}
+    .rpt-report-card:hover{border-color:#D4AF37;transform:translateY(-2px);box-shadow:0 10px 24px rgba(0,0,0,.08)}
+    .rpt-report-title{font-size:.95rem;font-weight:900;color:#0A0F1E;display:flex;align-items:center;gap:8px}
+    .rpt-restricted{font-size:.62rem;font-weight:800;color:#9C7C2E;background:rgba(212,175,55,.14);border:1px solid rgba(212,175,55,.4);border-radius:999px;padding:1px 8px}
+    .rpt-report-desc{font-size:.8rem;color:#6b7280;line-height:1.7;flex:1}
+    .rpt-report-open{font-size:.78rem;font-weight:800;color:#9C7C2E}
+    .rpt-no-results{text-align:center;color:#6b7280;padding:30px}
+</style>
+
+@code {
+    private bool isLoading = true;
+    private string searchText = "";
+    private List<ReportCatalogEntry> visible = new();
+    private int visibleCount => visible.Count;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSession.IsLoggedIn)
+        {
+            isLoading = false;
+            return;
+        }
+        try
+        {
+            if (!PermissionService.IsLoaded)
+                await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+            visible = ReportCatalog.All
+                .Where(e => PermissionService.CanView(e.PermissionCode))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load report center permissions.");
+            visible = new();
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private IEnumerable<IGrouping<string, ReportCatalogEntry>> VisibleGroups() =>
+        visible
+            .Where(e => string.IsNullOrWhiteSpace(searchText)
+                || e.Title.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase)
+                || e.Description.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase)
+                || e.Group.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase))
+            .GroupBy(e => e.Group);
+}

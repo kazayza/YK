@@ -660,7 +660,17 @@ else
     private string BuildPrintHtml(MaterialIssueEditDto issue, List<MaterialIssueDetailDto> details)
     {
         var orderLabel = issue.IsStandalone ? "نوع الصرف:" : "أمر التصنيع:";
-        var productLabel = issue.IsStandalone ? "القسم / مركز التكلفة:" : "المنتج:";
+        var productLabel = issue.IsStandalone ? "القسم:" : "المنتج:";
+        var standaloneDepartment = System.Net.WebUtility.HtmlEncode(
+            string.IsNullOrWhiteSpace(issue.DepartmentName) ? "—" : issue.DepartmentName);
+        var standaloneCostCenter = System.Net.WebUtility.HtmlEncode(
+            string.IsNullOrWhiteSpace(issue.CostCenterName) ? "—" : issue.CostCenterName);
+        var standaloneReason = System.Net.WebUtility.HtmlEncode(
+            string.IsNullOrWhiteSpace(issue.Notes) ? "—" : issue.Notes);
+        var standaloneRows = issue.IsStandalone
+            ? $"<div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>مركز التكلفة:</span><span style='font-size:13px;'>{standaloneCostCenter}</span></div>"
+              + $"<div style='display:flex;gap:10px;grid-column:1 / -1;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>سبب الصرف:</span><span style='font-size:13px;'>{standaloneReason}</span></div>"
+            : "";
         var thStyle = "padding:11px 14px;text-align:right;font-weight:700;color:#374151;border-bottom:2px solid #e8e2d0;font-size:13px;";
         var tdStyle = "padding:10px 14px;border-bottom:1px solid #f3f4f6;font-size:13px;";
         var rows = new System.Text.StringBuilder();
@@ -699,7 +709,8 @@ else
 <div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>رقم الإذن:</span><span style='font-weight:800;color:#9C7C2E;font-size:13px;'>{issue.IssueNumber}</span></div>
 <div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>التاريخ:</span><span style='font-size:13px;'>{issue.IssueDate:dd/MM/yyyy}</span></div>
 <div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>{orderLabel}</span><span style='font-size:13px;'>{issue.OrderNumber}</span></div>
-<div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>{productLabel}</span><span style='font-size:13px;'>{issue.ProductName}</span></div>
+<div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>{productLabel}</span><span style='font-size:13px;'>{(issue.IsStandalone ? standaloneDepartment : issue.ProductName)}</span></div>
+{standaloneRows}
 <div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>المخزن:</span><span style='font-size:13px;'>{issue.WarehouseName}</span></div>
 <div style='display:flex;gap:10px;'><span style='font-weight:700;min-width:130px;color:#64748b;font-size:13px;'>عدد الأصناف:</span><span style='font-size:13px;'>{issue.TotalItems}</span></div>
 </div>

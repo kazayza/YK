@@ -160,6 +160,7 @@ else
                     <div class="form-group col-3">
                         <label class="form-lbl">تاريخ الإذن</label>
                         <input type="date" class="form-ctrl" @bind="header.IssueDate" disabled="@isViewMode" />
+                        @if (errors.ContainsKey("IssueDate")) { <span class="field-error">@errors["IssueDate"]</span> }
                     </div>
                     <div class="form-group col-3">
                         <label class="form-lbl">الحالة</label>
@@ -813,14 +814,8 @@ else
         }
     }
 
-    private async Task SaveIssue()
-{
-    if (!Validate()) return;
-
-    isSaving = true;
-    try
-    {
-        var details = standaloneMode
+    private List<MaterialIssueDetailDto> BuildDetailsFromScreen() =>
+        standaloneMode
             ? standaloneLines.Where(l => l.IssueQty > 0).ToList()
             : pendingMaterials
                 .Where(m => GetIssueQty(m.POMaterialID) > 0)
@@ -836,38 +831,50 @@ else
                     POMaterialID = m.POMaterialID
                 }).ToList();
 
+    // يحفظ تعديلات الشاشة الحالية بعد التحقق منها؛ يعيد false عند أي خطأ
+    // حتى لا يعتمد «اعتماد وصرف» كميات قديمة غير محفوظة.
+    private async Task<bool> SaveCurrentEditsAsync()
+    {
+        if (!Validate()) return false;
+
+        var details = BuildDetailsFromScreen();
         if (Id == 0)
         {
             var newId = await IssueService.InsertAsync(header, details, UserSession.UserID);
-            isSuccess = true;
-            resultMessage = "تم حفظ إذن الصرف بنجاح";
             NavigationManager.NavigateTo($"/material-issues/edit/{newId}");
+            return true;
         }
-        else
-        {
-            await IssueService.UpdateAsync(header, details, UserSession.UserID);
-            isSuccess = true;
-            resultMessage = "تم حفظ التعديلات بنجاح";
 
-            savedDetails = await IssueService.GetDetailsAsync(Id);
-            if (!standaloneMode)
-            {
-                await LoadPendingMaterials(header.ProductionOrderID);
-                ApplySavedDetailsToInputs();
-            }
+        await IssueService.UpdateAsync(header, details, UserSession.UserID);
+        savedDetails = await IssueService.GetDetailsAsync(Id);
+        if (!standaloneMode)
+        {
+            await LoadPendingMaterials(header.ProductionOrderID);
+            ApplySavedDetailsToInputs();
+        }
+        return true;
+    }
+
+    private async Task SaveIssue()
+    {
+        isSaving = true;
+        try
+        {
+            if (!await SaveCurrentEditsAsync()) return;
+            isSuccess = true;
+            resultMessage = Id == 0 ? "تم حفظ إذن الصرف بنجاح" : "تم حفظ التعديلات بنجاح";
+        }
+        catch (Exception ex)
+        {
+            isSuccess = false;
+            resultMessage = $"خطأ: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+            _ = ClearMessage();
         }
     }
-    catch (Exception ex)
-    {
-        isSuccess = false;
-        resultMessage = $"خطأ: {ex.Message}";
-    }
-    finally
-    {
-        isSaving = false;
-        _ = ClearMessage();
-    }
-}
 
     private async Task ApproveAndSave()
     {
@@ -875,6 +882,16 @@ else
         isSaving = true;
         try
         {
+            // حفظ تعديلات الشاشة أولاً (بأمر تصنيع أو مستقل) ثم الاعتماد،
+            // حتى لا تُصرف كميات قديمة. في وضع العرض لعدم صلاحية التعديل
+            // لا توجد تعديلات ممكنة أصلاً فيُعتمد المحفوظ كما هو.
+            if (!isViewMode && !await SaveCurrentEditsAsync())
+            {
+                isSuccess = false;
+                resultMessage = "صحّح بيانات الإذن أولاً؛ لم يُعتمد شيء.";
+                return;
+            }
+
             var result = await IssueService.ApproveAsync(Id, UserSession.UserID);
             isSuccess = result.Success;
             resultMessage = result.Message;
@@ -905,6 +922,8 @@ else
                 errors["DepartmentID"] = "حدد القسم أو مركز التكلفة";
             if (string.IsNullOrWhiteSpace(header.Notes))
                 errors["Notes"] = "اكتب سبب الصرف";
+            if (header.IssueDate.Date > DateTime.Today)
+                errors["IssueDate"] = "تاريخ الصرف المستقل لا يمكن أن يكون في المستقبل";
             if (!standaloneLines.Any(l => l.IssueQty > 0))
                 errors["StandaloneLines"] = "أضف سطر مادة واحدًا على الأقل بكمية موجبة";
         }

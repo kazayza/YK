@@ -70,6 +70,7 @@ builder.Services.AddScoped<SalesOrderService>();
 builder.Services.AddScoped<SalesQuotationService>();
 builder.Services.AddScoped<TreasuryService>();
 builder.Services.AddScoped<AccountingService>();
+builder.Services.AddScoped<ReportService>();
 
 builder.Services.AddHttpContextAccessor();
 

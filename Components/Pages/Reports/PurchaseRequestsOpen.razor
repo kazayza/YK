@@ -1,0 +1,16 @@
+@page "/reports/purchase-requests-open"
+@inject ReportService ReportService
+
+<ReportShell Code="SCR_RPT_PR_OPEN" Title="طلبات شراء معلقة" Description="طلبات الشراء غير المكتملة وكمياتها المتبقية" ShowPeriod="false"
+             Load="ReportService.GetPurchaseRequestsOpenAsync">
+    <ExtraFilters Context="f">
+        <div class="select-wrap-luxury">
+            <select @bind="f.Status">
+                <option value="">كل الحالات المعلقة</option>
+                <option value="2">المقدمة للاعتماد فقط</option>
+                <option value="3">المعتمدة فقط</option>
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+    </ExtraFilters>
+</ReportShell>

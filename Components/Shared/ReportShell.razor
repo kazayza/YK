@@ -1,0 +1,345 @@
+@using YKCoatings.Models
+@using YKCoatings.Helpers
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<ReportShell> Logger
+
+@*
+    غلافة تقرير موحدة: صلاحية، فلاتر فترة باختصارات، بطاقات إجماليات،
+    جدول بنتائج وإجمالي، طباعة وExcel من نفس الجدول، ملحوظة منهجية.
+    كل تقرير يمرر كوده ودالة تحميله وفلاتره الخاصة فقط.
+*@
+
+<PageTitle>@Title</PageTitle>
+
+@if (!UserSession.IsLoggedIn)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>يجب تسجيل الدخول</h4></div>
+}
+else if (isCheckingPermission)
+{
+    <div class="loading-luxury" dir="rtl"><div class="loader-luxury"></div><p>جاري التحقق من الصلاحية...</p></div>
+}
+else if (permissions?.CanView != true)
+{
+    <div class="no-access-luxury" dir="rtl">
+        <h4>لا توجد صلاحية لعرض هذا التقرير</h4>
+        <p>اطلب من مدير النظام منحك صلاحية «عرض» على تقرير «@Title» (@Code) من شاشة إدارة الصلاحيات.</p>
+        <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>عودة إلى مركز التقارير</button>
+    </div>
+}
+else
+{
+    <div class="rpt-page" dir="rtl">
+        <div class="luxury-header-hybrid">
+            <div class="lh-gold-line"></div>
+            <div class="lh-content">
+                <div class="lh-right">
+                    <div class="lh-logo-wrap"><img src="/images/yk-icon-gold.png" alt="YK" class="lh-logo" /></div>
+                    <div class="lh-text">
+                        <h2 class="lh-title">@Title</h2>
+                        @if (!string.IsNullOrWhiteSpace(Description))
+                        {
+                            <p class="lh-subtitle">@Description</p>
+                        }
+                    </div>
+                </div>
+                <div class="lh-actions">
+                    <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>مركز التقارير</button>
+                    @if (permissions.CanPrint)
+                    {
+                        <button class="btn-luxury btn-ghost-luxury" @onclick="PrintAsync" disabled="@(table is null || isLoading)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 9V2h12v7" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><path d="M6 14h12v8H6z" /></svg>طباعة
+                        </button>
+                    }
+                    @if (permissions.CanExport)
+                    {
+                        <button class="btn-luxury btn-export-luxury" @onclick="ExportAsync" disabled="@(table is null || isLoading || isExporting)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>Excel
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="filter-luxury rpt-filters">
+            @if (ShowPeriod)
+            {
+                <div class="select-wrap-luxury">
+                    <select @bind="preset" @bind:after="ApplyPreset">
+                        <option value="today">اليوم</option>
+                        <option value="month">هذا الشهر</option>
+                        <option value="lastmonth">الشهر الماضي</option>
+                        <option value="quarter">هذا الربع</option>
+                        <option value="year">منذ بداية السنة</option>
+                        <option value="all">كل الفترة</option>
+                        <option value="custom">فترة مخصصة</option>
+                    </select>
+                    <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+                </div>
+                <label class="rpt-date-label">من
+                    <input type="date" class="rpt-date" @bind="filter.From" @bind:after="MarkCustom" />
+                </label>
+                <label class="rpt-date-label">إلى
+                    <input type="date" class="rpt-date" @bind="filter.To" @bind:after="MarkCustom" />
+                </label>
+            }
+            @if (ExtraFilters is not null)
+            {
+                @ExtraFilters(filter)
+            }
+            <button class="btn-luxury btn-primary-luxury" @onclick="RunAsync" disabled="@isLoading">
+                @(isLoading ? "جاري التحميل..." : "عرض التقرير")
+            </button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(loadError))
+        {
+            <div class="msg-luxury msg-error" role="alert">@loadError</div>
+        }
+        else if (isLoading)
+        {
+            <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري إعداد التقرير...</p></div>
+        }
+        else if (table is not null)
+        {
+            @if (table.Summary.Count > 0)
+            {
+                <div class="rpt-cards">
+                    @foreach (var card in table.Summary)
+                    {
+                        <div class="rpt-card">
+                            <div class="rpt-card-label">@card.Label</div>
+                            <div class="rpt-card-value @(card.Value < 0 ? "neg" : "")">@ReportFormat.Value(card.Value, card.Kind)</div>
+                            @if (!string.IsNullOrWhiteSpace(card.Hint))
+                            {
+                                <div class="rpt-card-hint">@card.Hint</div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="table-card-luxury">
+                <div class="card-head-luxury">
+                    <h3>@table.Title</h3>
+                    <span class="rpt-meta">@table.PeriodText@(string.IsNullOrWhiteSpace(table.FilterText) ? "" : $" — {table.FilterText}") — @table.Rows.Count صف</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table-luxury detailed rpt-table">
+                        <thead>
+                            <tr>
+                                <th class="th-num">#</th>
+                                @foreach (var col in table.Columns)
+                                {
+                                    <th class="@(col.IsNumeric ? "rpt-num" : "")">@col.Title</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (table.Rows.Count == 0)
+                            {
+                                <tr><td colspan="@(table.Columns.Count + 1)" class="rpt-empty">لا توجد بيانات في الفترة والفلاتر المختارة</td></tr>
+                            }
+                            else
+                            {
+                                var n = 0;
+                                @foreach (var row in table.Rows)
+                                {
+                                    n++;
+                                    <tr>
+                                        <td class="td-num">@n</td>
+                                        @for (var i = 0; i < table.Columns.Count; i++)
+                                        {
+                                            var col = table.Columns[i];
+                                            var value = i < row.Length ? row[i] : null;
+                                            <td class="@(col.IsNumeric ? "rpt-num" : "") @(ReportFormat.IsNegative(value, col.Kind) ? "rpt-neg" : "")">@ReportFormat.Value(value, col.Kind)</td>
+                                        }
+                                    </tr>
+                                }
+                            }
+                            @if (table.Totals is not null)
+                            {
+                                <tr class="rpt-totals">
+                                    <td></td>
+                                    @for (var i = 0; i < table.Columns.Count; i++)
+                                    {
+                                        var col = table.Columns[i];
+                                        var value = i < table.Totals.Length ? table.Totals[i] : null;
+                                        <td class="@(col.IsNumeric ? "rpt-num" : "")">@(value is null ? "" : ReportFormat.Value(value, col.Kind))</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(table.Note))
+            {
+                <div class="rpt-note">@table.Note</div>
+            }
+        }
+    </div>
+}
+
+<style>
+    .rpt-page{display:flex;flex-direction:column;gap:16px;font-family:'Tajawal',sans-serif;max-width:1400px;margin:0 auto}
+    .rpt-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    .rpt-date-label{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;font-weight:700;color:#374151}
+    .rpt-date{height:42px;border:1.5px solid #e8e2d0;border-radius:12px;padding:0 12px;font-family:'Tajawal';font-size:.82rem;background:#fff}
+    .rpt-cards{display:flex;flex-wrap:wrap;gap:12px}
+    .rpt-card{background:#fff;border:1px solid #e8e2d0;border-radius:16px;padding:14px 18px;min-width:170px;box-shadow:0 4px 16px rgba(0,0,0,.04)}
+    .rpt-card-label{color:#6b7280;font-size:.74rem;font-weight:700}
+    .rpt-card-value{font-size:1.3rem;font-weight:900;color:#0A0F1E;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+    .rpt-card-value.neg{color:#dc2626}
+    .rpt-card-hint{color:#9ca3af;font-size:.7rem;margin-top:2px}
+    .rpt-meta{color:#6b7280;font-size:.78rem;font-weight:600}
+    .rpt-table{min-width:900px}
+    .rpt-table td.rpt-num,.rpt-table th.rpt-num{text-align:left;direction:ltr;font-variant-numeric:tabular-nums}
+    .rpt-table td.rpt-neg{color:#dc2626;font-weight:700}
+    .rpt-table tr.rpt-totals td{background:linear-gradient(135deg,#070B14,#0A0F1E);color:#F5E6C8;font-weight:900}
+    .rpt-empty{text-align:center;color:#6b7280;padding:26px}
+    .rpt-note{color:#6b7280;font-size:.78rem;border-top:1px dashed #d1d5db;padding-top:8px;line-height:1.8}
+</style>
+
+@code {
+    [Parameter, EditorRequired] public string Code { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Description { get; set; }
+    [Parameter, EditorRequired] public Func<ReportFilter, Task<ReportTable>> Load { get; set; } = default!;
+    [Parameter] public bool ShowPeriod { get; set; } = true;
+    [Parameter] public string DefaultPreset { get; set; } = "month";
+    [Parameter] public RenderFragment<ReportFilter>? ExtraFilters { get; set; }
+
+    private readonly ReportFilter filter = new();
+    private string preset = "month";
+    private ModulePermissionDto? permissions;
+    private ReportTable? table;
+    private bool isCheckingPermission = true;
+    private bool isLoading;
+    private bool isExporting;
+    private string loadError = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        preset = DefaultPreset;
+        ApplyPresetDates();
+        if (!UserSession.IsLoggedIn)
+        {
+            isCheckingPermission = false;
+            return;
+        }
+        try
+        {
+            if (!PermissionService.IsLoaded)
+                await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+            permissions = PermissionService.GetModule(Code);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load report permissions for {Code}.", Code);
+            permissions = null;
+        }
+        finally
+        {
+            isCheckingPermission = false;
+        }
+
+        if (permissions?.CanView == true)
+            await RunAsync();
+    }
+
+    private void MarkCustom() => preset = "custom";
+
+    private async Task ApplyPreset()
+    {
+        ApplyPresetDates();
+        await RunAsync();
+    }
+
+    private void ApplyPresetDates()
+    {
+        var today = DateTime.Today;
+        switch (preset)
+        {
+            case "today":
+                filter.From = today; filter.To = today; break;
+            case "month":
+                filter.From = new DateTime(today.Year, today.Month, 1); filter.To = today; break;
+            case "lastmonth":
+                var first = new DateTime(today.Year, today.Month, 1).AddMonths(-1);
+                filter.From = first; filter.To = first.AddMonths(1).AddDays(-1); break;
+            case "quarter":
+                var quarterStartMonth = ((today.Month - 1) / 3) * 3 + 1;
+                filter.From = new DateTime(today.Year, quarterStartMonth, 1); filter.To = today; break;
+            case "year":
+                filter.From = new DateTime(today.Year, 1, 1); filter.To = today; break;
+            case "all":
+                filter.From = null; filter.To = null; break;
+            // custom: تبقى التواريخ كما أدخلها المستخدم
+        }
+    }
+
+    public async Task RunAsync()
+    {
+        if (permissions?.CanView != true) return;
+        isLoading = true;
+        loadError = "";
+        StateHasChanged();
+        try
+        {
+            filter.ValidatePeriod();
+            table = await Load(filter);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            loadError = ex.Message;
+            table = null;
+        }
+        catch (ArgumentException ex)
+        {
+            loadError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Report {Code} failed to load.", Code);
+            loadError = "تعذر إعداد التقرير. أعد المحاولة، وإن تكرر الخطأ أبلغ مدير النظام.";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private string UserDisplayName =>
+        !string.IsNullOrWhiteSpace(UserSession.FullName) ? UserSession.FullName : UserSession.Username;
+
+    private async Task PrintAsync()
+    {
+        if (table is null || permissions?.CanPrint != true) return;
+        var html = ReportPrintHtmlBuilder.Build(table, UserDisplayName);
+        await JS.InvokeVoidAsync("printHtml", html);
+    }
+
+    private async Task ExportAsync()
+    {
+        if (table is null || permissions?.CanExport != true || isExporting) return;
+        isExporting = true;
+        try
+        {
+            var bytes = ReportExcelBuilder.Build(table, UserDisplayName);
+            await JS.InvokeVoidAsync("downloadFile",
+                $"{Code}_{DateTime.Now:yyyyMMdd}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                Convert.ToBase64String(bytes));
+        }
+        finally
+        {
+            isExporting = false;
+        }
+    }
+}

@@ -70,7 +70,7 @@ namespace YKCoatings.Models
 
         // الضريبة — الميزة المطلوبة: مع/بدون ضريبة اختياري
         public bool IsTaxable { get; set; } = true;
-        public decimal TaxRate { get; set; } = 14; // نسبة افتراضية 14%
+        public decimal TaxRate { get; set; } // نسبة افتراضية 14%
 
         // الدفع
         public int? PaymentTermID { get; set; }
@@ -172,7 +172,7 @@ namespace YKCoatings.Models
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14;
+        public decimal TaxRate { get; set; }
 
         // للتحكم في الضريبة على مستوى السطر
         public bool IsTaxable { get; set; } = true;
@@ -220,7 +220,7 @@ namespace YKCoatings.Models
         // للإدخال
         public bool IsSelected { get; set; } = true;
         public decimal InvoiceUnitPrice { get; set; }
-        public decimal InvoiceTaxRate { get; set; } = 14;
+        public decimal InvoiceTaxRate { get; set; }
     }
 
     // ==========================================
@@ -264,6 +264,7 @@ namespace YKCoatings.Models
         public decimal RemainingQty { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
+        public decimal TaxRate { get; set; }
 
         public string? BatchNumber { get; set; }
 
@@ -271,6 +272,6 @@ namespace YKCoatings.Models
         public bool IsSelected { get; set; }
         public decimal InvoiceQty { get; set; }
         public decimal InvoiceUnitPrice { get; set; }
-        public decimal InvoiceTaxRate { get; set; } = 14;
+        public decimal InvoiceTaxRate { get; set; }
     }
 }

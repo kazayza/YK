@@ -280,6 +280,8 @@ public bool RequiresPasswordChange => MustChangePassword || PasswordExpired;
     {
         public bool Enabled { get; set; } = true;
         public decimal DefaultRate { get; set; } = 14m;
+        public bool HasInvalidValue { get; set; }
+        public string? InvalidValueMessage { get; set; }
     }
 
     // ==========================================

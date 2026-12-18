@@ -13,16 +13,18 @@ namespace YKCoatings.Services
         private readonly NotificationService _notif;
         private readonly ModuleAuthorizationService _authorization;
         private readonly ILogger<SalesOrderService> _logger;
+        private readonly SettingService _settings;
         private const string ModuleCode = "SCR_SO";
 
         public SalesOrderService(
             IConfiguration configuration, AuditService audit, NotificationService notif,
-            ModuleAuthorizationService authorization, ILogger<SalesOrderService> logger) : base(configuration)
+            ModuleAuthorizationService authorization, ILogger<SalesOrderService> logger, SettingService settings) : base(configuration)
         {
             _audit = audit;
             _notif = notif;
             _authorization = authorization;
             _logger = logger;
+            _settings = settings;
         }
 
         private Task RequireSalesOrderPermissionAsync(
@@ -32,6 +34,38 @@ namespace YKCoatings.Services
         private Task RequireCurrentSalesOrderPermissionAsync(
             Func<ModulePermissionDto, bool> predicate, string deniedMessage) =>
             _authorization.RequireCurrentUserPermissionAsync(ModuleCode, predicate, deniedMessage);
+
+
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate, bool preserveExistingTax = false)
+        {
+            if (preserveExistingTax) return Math.Clamp(requestedRate, 0m, 100m);
+            var tax = await _settings.GetTaxSettingsAsync();
+            return tax.Enabled ? Math.Clamp(requestedRate, 0m, 100m) : 0m;
+        }
+
+        private static async Task<bool> HasExistingTaxAsync(
+            SqlConnection connection, int orderId, System.Data.IDbTransaction? transaction = null) =>
+            await connection.QueryFirstOrDefaultAsync<int>(@"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.SalesOrders WHERE SalesOrderID=@ID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.SalesOrderDetails WHERE SalesOrderID=@ID AND ISNULL(TaxRate,0) > 0
+) THEN 1 ELSE 0 END", new { ID = orderId }, transaction) == 1;
+
+        private static async Task ValidateOrderLinesAsync(
+            SqlConnection connection, int orderId, System.Data.IDbTransaction? transaction = null)
+        {
+            var header = await connection.QueryFirstOrDefaultAsync<(
+                int CustomerID, int? PriceListID, int? CurrencyID, DateTime SODate)>(
+                @"SELECT CustomerID, PriceListID, CurrencyID, SODate
+                  FROM dbo.SalesOrders WHERE SalesOrderID=@ID",
+                new { ID = orderId }, transaction);
+            var lines = (await connection.QueryAsync<PriceResolution.SalesLineForValidation>(@"
+SELECT ItemID, UnitID, OrderedQty AS Quantity, UnitPrice, DiscountPercent
+FROM dbo.SalesOrderDetails WHERE SalesOrderID=@ID", new { ID = orderId }, transaction)).ToList();
+            await PriceResolution.ValidateSalesLinesAsync(
+                connection, header.CustomerID, header.PriceListID, header.CurrencyID, header.SODate, lines, transaction);
+        }
 
         private async Task<bool> IsRemainingQtyWritableAsync(SqlConnection connection, SqlTransaction transaction)
         {
@@ -237,6 +271,12 @@ ORDER BY sod.LineNumber";
                 connection, null, header.CurrencyID, header.ExchangeRate);
             if (string.IsNullOrWhiteSpace(header.OrderNumber))
                 header.OrderNumber = await GenerateOrderNumberAsync();
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            if (!taxSettings.Enabled)
+            {
+                header.TotalAmount -= header.TaxAmount;
+                header.TaxAmount = 0;
+            }
 
             var sql = @"
 INSERT INTO dbo.SalesOrders
@@ -299,6 +339,12 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                 connection, null, current.CurrencyID, current.ExchangeRate);
             if (current.SOStatus.HasValue && current.SOStatus.Value != 1)
                 throw new Exception("لا يمكن تعديل أمر بيع ليس في حالة مسودة");
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            if (!taxSettings.Enabled && !await HasExistingTaxAsync(connection, header.SalesOrderID))
+            {
+                header.TotalAmount -= header.TaxAmount;
+                header.TaxAmount = 0;
+            }
 
             var sql = @"
 UPDATE dbo.SalesOrders SET
@@ -369,8 +415,10 @@ WHERE SalesOrderID=@SalesOrderID";
             try
             {
                 var parent = await connection.QueryFirstOrDefaultAsync<(
-                    int? SOStatus, int? CurrencyID, decimal ExchangeRate)>(
-                    @"SELECT SOStatus, CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate
+                    int? SOStatus, int? CurrencyID, decimal ExchangeRate,
+                    int CustomerID, int? PriceListID, DateTime SODate)>(
+                    @"SELECT SOStatus, CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate,
+                             CustomerID, PriceListID, SODate
                       FROM dbo.SalesOrders WITH (UPDLOCK,HOLDLOCK) WHERE SalesOrderID=@ID",
                     new { ID = detail.SalesOrderID }, transaction);
                 if (parent.SOStatus != 1) throw new Exception("لا يمكن تعديل تفاصيل أمر بيع ليس في حالة مسودة");
@@ -379,6 +427,10 @@ WHERE SalesOrderID=@SalesOrderID";
                 if (detail.ItemID <= 0) throw new Exception("اختر الصنف");
                 if (detail.UnitID <= 0) throw new Exception("اختر الوحدة");
                 if (detail.OrderedQty <= 0) throw new Exception("أدخل الكمية");
+                await PriceResolution.ValidateSalesLinesAsync(connection, parent.CustomerID, parent.PriceListID, parent.CurrencyID, parent.SODate,
+                    new[] { new PriceResolution.SalesLineForValidation(detail.ItemID, detail.UnitID, detail.OrderedQty, detail.UnitPrice, detail.DiscountPercent) }, transaction);
+                detail.TaxRate = await ResolveTaxRateAsync(detail.TaxRate,
+                    await HasExistingTaxAsync(connection, detail.SalesOrderID, transaction));
 
                 var maxLine = await connection.QueryFirstOrDefaultAsync<int>(@"SELECT ISNULL(MAX(LineNumber),0) FROM dbo.SalesOrderDetails WHERE SalesOrderID=@ID", new { ID = detail.SalesOrderID }, transaction);
                 detail.LineNumber = maxLine + 1;
@@ -460,8 +512,10 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
             try
             {
                 var parent = await connection.QueryFirstOrDefaultAsync<(
-                    int? SOStatus, int? CurrencyID, decimal ExchangeRate)>(
-                    @"SELECT so.SOStatus, so.CurrencyID, ISNULL(so.ExchangeRate,1) AS ExchangeRate
+                    int? SOStatus, int? CurrencyID, decimal ExchangeRate,
+                    int CustomerID, int? PriceListID, DateTime SODate, int SalesOrderID)>(
+                    @"SELECT so.SOStatus, so.CurrencyID, ISNULL(so.ExchangeRate,1) AS ExchangeRate,
+                             so.CustomerID, so.PriceListID, so.SODate, so.SalesOrderID
                       FROM dbo.SalesOrders so WITH (UPDLOCK,HOLDLOCK)
                       INNER JOIN dbo.SalesOrderDetails sod WITH (UPDLOCK,HOLDLOCK)
                         ON so.SalesOrderID=sod.SalesOrderID
@@ -470,6 +524,13 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                 if (parent.SOStatus != 1) throw new Exception("لا يمكن تعديل تفاصيل أمر بيع ليس في حالة مسودة");
                 await LocalCurrencyGuard.EnsureLocalCurrencyAsync(
                     connection, transaction, parent.CurrencyID, parent.ExchangeRate);
+                if (detail.ItemID <= 0) throw new Exception("اختر الصنف");
+                if (detail.UnitID <= 0) throw new Exception("اختر الوحدة");
+                if (detail.OrderedQty <= 0) throw new Exception("أدخل الكمية");
+                await PriceResolution.ValidateSalesLinesAsync(connection, parent.CustomerID, parent.PriceListID, parent.CurrencyID, parent.SODate,
+                    new[] { new PriceResolution.SalesLineForValidation(detail.ItemID, detail.UnitID, detail.OrderedQty, detail.UnitPrice, detail.DiscountPercent) }, transaction);
+                detail.TaxRate = await ResolveTaxRateAsync(detail.TaxRate,
+                    await HasExistingTaxAsync(connection, parent.SalesOrderID, transaction));
 
                 var discountAmt = detail.UnitPrice * detail.OrderedQty * detail.DiscountPercent / 100m;
                 var lineTotal = detail.UnitPrice * detail.OrderedQty - discountAmt;
@@ -581,6 +642,7 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
             if (info.DetailCount == 0) throw new Exception("لا يمكن إرسال أمر بيع بدون أصناف");
             await LocalCurrencyGuard.EnsureLocalCurrencyAsync(
                 connection, null, info.CurrencyID, info.ExchangeRate);
+            await ValidateOrderLinesAsync(connection, salesOrderId);
 
             await connection.ExecuteAsync(@"UPDATE dbo.SalesOrders SET SOStatus=2, ModifiedBy=@UserID, ModifiedDate=GETDATE() WHERE SalesOrderID=@ID", new { ID = salesOrderId, UserID = userId });
 
@@ -624,6 +686,7 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                 if (info.SOStatus != 2) throw new Exception("لا يمكن اعتماد أمر بيع ليس في انتظار الاعتماد");
                 await LocalCurrencyGuard.EnsureLocalCurrencyAsync(
                     connection, transaction, info.CurrencyID, info.ExchangeRate);
+                await ValidateOrderLinesAsync(connection, salesOrderId, transaction);
                 orderNumber = info.SONumber;
                 createdBy = info.CreatedBy;
 
@@ -825,6 +888,8 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
             var header = await GetOrderByIdAsync(salesOrderId);
             if (header == null) return "<h3>أمر البيع غير موجود</h3>";
             var details = await GetOrderDetailsAsync(salesOrderId);
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            var showTax = taxSettings.Enabled || header.TaxAmount > 0 || details.Any(d => d.TaxRate > 0);
 
             var detailsHtml = "";
             int n = 0;
@@ -837,7 +902,7 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
                     <td style='text-align:center'>{d.OrderedQty:#,##0.##}</td>
                     <td style='text-align:left'>{d.UnitPrice:#,##0.00}</td>
                     <td style='text-align:center'>{d.DiscountPercent:#,##0.##}%</td>
-                    <td style='text-align:center'>{d.TaxRate:#,##0.##}%</td>
+                    {(showTax ? $"<td style='text-align:center'>{d.TaxRate:#,##0.##}%</td>" : "")}
                     <td style='text-align:left'>{d.LineTotalWithTax:#,##0.00}</td></tr>";
             }
 
@@ -882,14 +947,14 @@ tr:nth-child(even){{background:#fcfaf6}}
     <div class='info-item'><div class='info-label'>التسليم المتوقع</div><div class='info-value'>{header.ExpectedDeliveryDate?.ToString("dd/MM/yyyy") ?? "—"}</div></div>
 </div>
 <table>
-    <thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>ضريبة</th><th>الإجمالي</th></tr></thead>
+    <thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم</th>{(showTax ? "<th>ضريبة</th>" : "")}<th>الإجمالي</th></tr></thead>
     <tbody>{detailsHtml}</tbody>
 </table>
 <div class='totals-section'>
     <div class='totals-box'>
         <div class='total-line'><span>الإجمالي الفرعي</span><span>{header.SubTotal:#,##0.00}</span></div>
         {(header.DiscountAmount > 0 ? $"<div class='total-line'><span>الخصم</span><span style='color:#ef4444'>- {header.DiscountAmount:#,##0.00}</span></div>" : "")}
-        <div class='total-line'><span>الضريبة</span><span>{header.TaxAmount:#,##0.00}</span></div>
+        {(showTax ? $"<div class='total-line'><span>الضريبة</span><span>{header.TaxAmount:#,##0.00}</span></div>" : "")}
         {(header.ShippingCost > 0 ? $"<div class='total-line'><span>الشحن</span><span>{header.ShippingCost:#,##0.00}</span></div>" : "")}
         <div class='total-line grand'><span>الإجمالي الكلي</span><span>{header.TotalAmount:#,##0.00} {(header.CurrencySymbol ?? "ج.م")}</span></div>
     </div>
@@ -983,7 +1048,7 @@ tr:nth-child(even){{background:#fcfaf6}}
                 var detailColumns = (await connection.QueryAsync<string>(@"SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.SalesQuotationDetails', N'U')"))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var discountPercent = detailColumns.Contains("DiscountPercent") ? "ISNULL(sqd.DiscountPercent,0)" : "CAST(0 AS DECIMAL(5,2))";
-                var taxRate = detailColumns.Contains("TaxRate") ? "ISNULL(sqd.TaxRate,14)" : "CAST(14 AS DECIMAL(5,2))";
+                var taxRate = detailColumns.Contains("TaxRate") ? "ISNULL(sqd.TaxRate,0)" : "CAST(0 AS DECIMAL(5,2))";
                 var sql = $@"SELECT
                                 sqd.QuotationDetailID,
                                 sqd.QuotationID,
@@ -1044,7 +1109,7 @@ tr:nth-child(even){{background:#fcfaf6}}
                 var quotationColumns = (await connection.QueryAsync<string>(@"SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.SalesQuotationDetails', N'U')", transaction: transaction))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var discountPercentExpr = quotationColumns.Contains("DiscountPercent") ? "ISNULL(DiscountPercent,0)" : "CAST(0 AS DECIMAL(5,2))";
-                var taxRateExpr = quotationColumns.Contains("TaxRate") ? "ISNULL(TaxRate,14)" : "CAST(14 AS DECIMAL(5,2))";
+                var taxRateExpr = quotationColumns.Contains("TaxRate") ? "ISNULL(TaxRate,0)" : "CAST(0 AS DECIMAL(5,2))";
                 var linesSql = $@"SELECT QuotationDetailID, ItemID, UnitID, Quantity, UnitPrice,
                                          {discountPercentExpr} AS DiscountPercent,
                                          {taxRateExpr} AS TaxRate
@@ -1052,6 +1117,8 @@ tr:nth-child(even){{background:#fcfaf6}}
                                   WHERE QuotationID=@QID AND QuotationDetailID IN @IDs";
                 var lines = await connection.QueryAsync<QuotationImportLineDto>(linesSql, new { QID = quotationId, IDs = quotationDetailIds }, transaction);
 
+                await PriceResolution.ValidateSalesLinesAsync(connection, orderState.CustomerID, null, orderState.CurrencyID, DateTime.Today,
+                    lines.Select(l => new PriceResolution.SalesLineForValidation(l.ItemID, l.UnitID, l.Quantity, l.UnitPrice, l.DiscountPercent)).ToList(), transaction);
                 var remainingQtyIsWritable = await IsRemainingQtyWritableAsync(connection, transaction);
                 var remainingQtyColumn = remainingQtyIsWritable ? ", RemainingQty" : string.Empty;
                 var remainingQtyValue = remainingQtyIsWritable ? ", @OrderedQty" : string.Empty;

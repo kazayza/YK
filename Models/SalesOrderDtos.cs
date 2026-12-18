@@ -169,7 +169,7 @@ namespace YKCoatings.Models
 
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14;
+        public decimal TaxRate { get; set; }
 
         public decimal DiscountAmount => UnitPrice * OrderedQty * DiscountPercent / 100;
         public decimal LineTotal => UnitPrice * OrderedQty * (1 - DiscountPercent / 100);
@@ -203,7 +203,7 @@ namespace YKCoatings.Models
 
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14m;
+        public decimal TaxRate { get; set; }
 
         public decimal CurrentStock { get; set; }
 

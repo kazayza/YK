@@ -34,19 +34,31 @@ namespace YKCoatings.Services
 
         // نسبة الضريبة الفعلية لسطر مُدخل يدويًا: صفر عند تعطيل الضريبة في
         // إعدادات النظام، والنسبة الافتراضية من الإعدادات عند إدخال صفر مع التفعيل.
-        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate)
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate, bool preserveExistingTax = false)
         {
+            if (preserveExistingTax) return Math.Clamp(requestedRate, 0m, 100m);
             var tax = await _settings.GetTaxSettingsAsync();
             if (!tax.Enabled) return 0;
-            return requestedRate <= 0 ? tax.DefaultRate : requestedRate;
+            // A new line receives DefaultRate in the UI; an explicit zero is an exempt line.
+            return Math.Clamp(requestedRate, 0m, 100m);
         }
 
         // نسبة ضريبة قادمة من مستند آخر: تبقى كما هي عند التفعيل، وتصبح صفرًا عند التعطيل.
         private async Task<decimal> ApplyTaxEnabledAsync(decimal rate)
         {
-            var tax = await _settings.GetTaxSettingsAsync();
-            return tax.Enabled ? rate : 0;
+            // Source-document tax is frozen and follows the source even if tax was later disabled.
+            return Math.Clamp(rate, 0m, 100m);
         }
+
+
+        private static async Task<bool> HasExistingOrderTaxAsync(
+            SqlConnection connection, int orderId, System.Data.IDbTransaction? transaction = null) =>
+            await connection.QueryFirstOrDefaultAsync<int>(@"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.PurchaseOrders WHERE PurchaseOrderID=@ID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.PurchaseOrderDetails WHERE PurchaseOrderID=@ID AND ISNULL(TaxRate,0) > 0
+) THEN 1 ELSE 0 END", new { ID = orderId }, transaction) == 1;
 
         private Task RequirePurchaseOrderPermissionAsync(
             int userId, Func<ModulePermissionDto, bool> predicate, string deniedMessage) =>
@@ -474,7 +486,7 @@ namespace YKCoatings.Services
                     detail.OrderedQty,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate, await HasExistingOrderTaxAsync(connection, detail.PurchaseOrderID, transaction)),
                     detail.ExpectedDate,
                     detail.Notes,
                     detail.RequestDetailID
@@ -555,7 +567,7 @@ namespace YKCoatings.Services
                     detail.OrderedQty,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate, await HasExistingOrderTaxAsync(connection, detail.PurchaseOrderID, transaction)),
                     detail.ExpectedDate,
                     detail.Notes
                 }, transaction);
@@ -752,7 +764,7 @@ namespace YKCoatings.Services
                             UnitID = line.UnitID,
                             OrderedQty = line.RemainingToOrder,
                             UnitPrice = priceInfo?.SuggestedPrice ?? line.EstimatedPrice,
-                            TaxRate = priceInfo?.TaxRate ?? 14m,
+                            TaxRate = await ResolveTaxRateAsync(priceInfo?.TaxRate ?? (await _settings.GetTaxSettingsAsync()).DefaultRate),
                             Notes = line.Purpose,
                             RequestDetailID = line.RequestDetailID
                         }, transaction);
@@ -1351,6 +1363,8 @@ namespace YKCoatings.Services
             if (header == null) return "<h3>أمر الشراء غير موجود</h3>";
 
             var details = await GetOrderDetailsAsync(purchaseOrderId);
+            var taxSettings = await _settings.GetTaxSettingsAsync();
+            var showTax = taxSettings.Enabled || header.TaxAmount > 0 || details.Any(d => d.TaxRate > 0);
 
             var detailsHtml = "";
             int n = 0;
@@ -1365,7 +1379,7 @@ namespace YKCoatings.Services
                     <td style='text-align:center'>{d.OrderedQty:#,##0.##}</td>
                     <td style='text-align:left'>{d.UnitPrice:#,##0.00}</td>
                     <td style='text-align:center'>{d.DiscountPercent:#,##0.##}%</td>
-                    <td style='text-align:center'>{d.TaxRate:#,##0.##}%</td>
+                    {(showTax ? $"<td style='text-align:center'>{d.TaxRate:#,##0.##}%</td>" : "")}
                     <td style='text-align:left'>{d.LineTotalWithTax:#,##0.00}</td>
                 </tr>";
             }
@@ -1415,14 +1429,14 @@ tr:nth-child(even){{background:#f8fafc}}
             <th>الكمية</th>
             <th>السعر</th>
             <th>خصم</th>
-            <th>ضريبة</th>
+            {(showTax ? "<th>ضريبة</th>" : "")}
             <th>الإجمالي</th>
         </tr>
     </thead>
     <tbody>
         {detailsHtml}
         <tr class='total-row'>
-            <td colspan='8' style='text-align:left'>الإجمالي الكلي</td>
+            <td colspan='{(showTax ? 8 : 7)}' style='text-align:left'>الإجمالي الكلي</td>
             <td style='text-align:left'>{header.TotalAmount:#,##0.00} {(header.CurrencySymbol ?? "ج.م")}</td>
         </tr>
     </tbody>
@@ -1634,7 +1648,7 @@ tr:nth-child(even){{background:#f8fafc}}
                         NULLIF(i.StandardCost, 0),
                         0
                     ) AS SuggestedPrice,
-                    ISNULL(i.TaxRate, 14) AS TaxRate
+                    i.TaxRate AS TaxRate
                 FROM dbo.Items i
                 LEFT JOIN dbo.SupplierItems si 
                     ON si.ItemID = i.ItemID 
@@ -1651,7 +1665,7 @@ tr:nth-child(even){{background:#f8fafc}}
         private class SuggestedLineInfo
         {
             public decimal SuggestedPrice { get; set; }
-            public decimal TaxRate { get; set; }
+            public decimal? TaxRate { get; set; }
         }
     }
 }

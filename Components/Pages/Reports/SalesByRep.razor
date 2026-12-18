@@ -1,0 +1,30 @@
+@page "/reports/sales-by-rep"
+@inject ReportService ReportService
+@inject LookupService LookupService
+
+<ReportShell Code="SCR_RPT_SALES_REP" Title="مبيعات بمندوب المبيعات" Description="مبيعات كل مندوب مقابل هدفه الشهري وعمولته التقديرية"
+             Load="ReportService.GetSalesByRepAsync">
+    <ExtraFilters Context="f">
+        <div class="select-wrap-luxury">
+            <select @bind="f.WarehouseId">
+                <option value="">كل المخازن</option>
+                @foreach (var warehouse in warehouses)
+                {
+                    <option value="@warehouse.Id">@warehouse.Name</option>
+                }
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+    </ExtraFilters>
+</ReportShell>
+
+@code {
+    private List<LookupDto> warehouses = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // قائمة المخازن اختيارية: إن لم تتوفر صلاحية بيانات الاختيار يبقى التقرير بلا تصفية مخزن.
+        try { warehouses = await LookupService.GetWarehousesAsync(); }
+        catch { warehouses = new(); }
+    }
+}

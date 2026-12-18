@@ -1,0 +1,35 @@
+@page "/reports/expenses"
+@inject ReportService ReportService
+
+<ReportShell Code="SCR_RPT_EXPENSES" Title="المصروفات بمركز التكلفة"
+             Description="مصروفات الفترة موزعة على بنودها ومراكز تكلفتها"
+             Load="ReportService.GetExpensesByCostCenterAsync">
+    <ExtraFilters Context="f">
+        <div class="select-wrap-luxury">
+            <select @bind="f.CostCenterId">
+                <option value="">كل مراكز التكلفة</option>
+                @foreach (var c in costCenters)
+                {
+                    <option value="@c.Id">@c.Name</option>
+                }
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+    </ExtraFilters>
+</ReportShell>
+
+@code {
+    private List<LookupDto> costCenters = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            costCenters = await ReportService.GetReportCostCentersAsync();
+        }
+        catch
+        {
+            costCenters = new();
+        }
+    }
+}

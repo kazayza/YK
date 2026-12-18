@@ -14,6 +14,8 @@ namespace YKCoatings.Services
         {
             public int IssueID { get; set; }
             public string IssueNumber { get; set; } = "";
+            public DateTime IssueDate { get; set; }
+            public string? Notes { get; set; }
             public int IssueStatus { get; set; }
             public int? ProductionOrderID { get; set; }
             public int? DepartmentID { get; set; }
@@ -447,7 +449,7 @@ SELECT CAST(SCOPE_IDENTITY() AS INT);";
             try
             {
                 var current = await connection.QueryFirstOrDefaultAsync<IssueApproveHeadDto>(
-                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
+                    @"SELECT IssueID,IssueNumber,IssueDate,Notes,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
                       FROM dbo.MaterialIssueNotes WITH (UPDLOCK,HOLDLOCK)
                       WHERE IssueID=@IssueID",
                     new { IssueID = header.MaterialIssueID }, transaction);
@@ -535,7 +537,7 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
             try
             {
                 approvedIssue = await connection.QueryFirstOrDefaultAsync<IssueApproveHeadDto>(
-                    @"SELECT IssueID,IssueNumber,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
+                    @"SELECT IssueID,IssueNumber,IssueDate,Notes,IssueStatus,ProductionOrderID,DepartmentID,CostCenterID,WarehouseID,IssueType,CreatedBy
                       FROM dbo.MaterialIssueNotes WITH (UPDLOCK,HOLDLOCK)
                       WHERE IssueID=@ID",
                     new { ID = issueId }, transaction);
@@ -568,6 +570,36 @@ WHERE IssueID = @IssueID AND IssueStatus=1",
                     new { approvedIssue.WarehouseID }, transaction);
                 if (warehouseIsActive != 1)
                     return (false, "مخزن الصرف غير موجود أو غير نشط");
+
+                if (isStandalone)
+                {
+                    // إعادة تحقق عند الاعتماد: قد يُعطَّل القسم أو مركز التكلفة بعد إنشاء المسودة.
+                    if (approvedIssue.IssueDate.Date > DateTime.Today)
+                        return (false, "تاريخ إذن الصرف المستقل في المستقبل؛ صحّح التاريخ قبل الاعتماد.");
+                    if (string.IsNullOrWhiteSpace(approvedIssue.Notes))
+                        return (false, "سبب الصرف المستقل غير مكتوب؛ اكتبه في المسودة قبل الاعتماد.");
+                    if ((!approvedIssue.DepartmentID.HasValue || approvedIssue.DepartmentID.Value <= 0) &&
+                        (!approvedIssue.CostCenterID.HasValue || approvedIssue.CostCenterID.Value <= 0))
+                        return (false, "حدد القسم أو مركز التكلفة للصرف المستقل قبل الاعتماد.");
+                    if (approvedIssue.DepartmentID.HasValue && approvedIssue.DepartmentID.Value > 0)
+                    {
+                        var activeDepartment = await connection.ExecuteScalarAsync<int>(
+                            @"SELECT COUNT(*) FROM dbo.Departments WITH (UPDLOCK,HOLDLOCK)
+                              WHERE DepartmentID=@DepartmentID AND ISNULL(IsActive,1)=1",
+                            new { approvedIssue.DepartmentID }, transaction);
+                        if (activeDepartment != 1)
+                            return (false, "قسم الصرف المستقل غير موجود أو لم يعد نشطاً؛ حدّث المسودة قبل الاعتماد.");
+                    }
+                    if (approvedIssue.CostCenterID.HasValue && approvedIssue.CostCenterID.Value > 0)
+                    {
+                        var activeCostCenter = await connection.ExecuteScalarAsync<int>(
+                            @"SELECT COUNT(*) FROM dbo.CostCenters WITH (UPDLOCK,HOLDLOCK)
+                              WHERE CostCenterID=@CostCenterID AND ISNULL(IsActive,1)=1",
+                            new { approvedIssue.CostCenterID }, transaction);
+                        if (activeCostCenter != 1)
+                            return (false, "مركز تكلفة الصرف المستقل غير موجود أو لم يعد نشطاً؛ حدّث المسودة قبل الاعتماد.");
+                    }
+                }
 
                 var details = (await connection.QueryAsync<IssueApproveDetailDto>(
                     @"SELECT IssueDetailID,LineNumber,POMaterialID,ItemID,UnitID,IssuedQty,
@@ -1157,6 +1189,8 @@ SELECT @NextNum;";
         {
             if (header.SourceWarehouseID <= 0)
                 throw new InvalidOperationException("حدد مخزن الصرف.");
+            if (header.IssueDate.Date > DateTime.Today)
+                throw new InvalidOperationException("تاريخ إذن الصرف المستقل لا يمكن أن يكون في المستقبل.");
             if ((!header.DepartmentID.HasValue || header.DepartmentID.Value <= 0) &&
                 (!header.CostCenterID.HasValue || header.CostCenterID.Value <= 0))
                 throw new InvalidOperationException("حدد القسم أو مركز التكلفة للصرف المستقل.");

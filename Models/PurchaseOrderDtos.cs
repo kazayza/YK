@@ -186,7 +186,7 @@
         // الأسعار
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14;
+        public decimal TaxRate { get; set; }
 
         // محسوبة على الـ Client
         public decimal DiscountAmount =>

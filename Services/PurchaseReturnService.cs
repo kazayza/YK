@@ -33,18 +33,50 @@ namespace YKCoatings.Services
 
         // نسبة الضريبة الفعلية لسطر مُدخل يدويًا: صفر عند تعطيل الضريبة في
         // إعدادات النظام، والنسبة الافتراضية من الإعدادات عند إدخال صفر مع التفعيل.
-        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate)
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate, bool preserveExistingTax = false)
         {
+            if (preserveExistingTax) return Math.Clamp(requestedRate, 0m, 100m);
             var tax = await _settings.GetTaxSettingsAsync();
             if (!tax.Enabled) return 0;
-            return requestedRate <= 0 ? tax.DefaultRate : requestedRate;
+            // A new line receives DefaultRate in the UI; an explicit zero is an exempt line.
+            return Math.Clamp(requestedRate, 0m, 100m);
         }
 
         // نسبة ضريبة قادمة من مستند آخر: تبقى كما هي عند التفعيل، وتصبح صفرًا عند التعطيل.
         private async Task<decimal> ApplyTaxEnabledAsync(decimal rate)
         {
-            var tax = await _settings.GetTaxSettingsAsync();
-            return tax.Enabled ? rate : 0;
+            // Source-document tax is frozen and follows the source even if tax was later disabled.
+            return Math.Clamp(rate, 0m, 100m);
+        }
+
+
+        private static async Task<bool> HasExistingReturnTaxAsync(
+            SqlConnection connection, int returnId, int? sourceInvoiceId) =>
+            await connection.QueryFirstOrDefaultAsync<int>(@"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.PurchaseReturns WHERE ReturnID=@ReturnID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.PurchaseReturnDetails WHERE ReturnID=@ReturnID AND ISNULL(TaxRate,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.PurchaseInvoices WHERE InvoiceID=@InvoiceID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.PurchaseInvoiceDetails WHERE InvoiceID=@InvoiceID AND ISNULL(TaxRate,0) > 0
+) THEN 1 ELSE 0 END", new { ReturnID = returnId, InvoiceID = sourceInvoiceId }) == 1;
+
+
+        private async Task<decimal> ResolveReturnTaxRateAsync(
+            SqlConnection connection, decimal requestedRate, int returnId,
+            int? sourceInvoiceId, int? invoiceDetailId)
+        {
+            if (invoiceDetailId.GetValueOrDefault() > 0)
+            {
+                var sourceRate = await connection.QueryFirstOrDefaultAsync<decimal?>(
+                    "SELECT ISNULL(TaxRate,0) FROM dbo.PurchaseInvoiceDetails WHERE InvoiceDetailID=@ID",
+                    new { ID = invoiceDetailId.Value });
+                if (sourceRate.HasValue) return Math.Clamp(sourceRate.Value, 0m, 100m);
+            }
+            return await ResolveTaxRateAsync(requestedRate,
+                await HasExistingReturnTaxAsync(connection, returnId, sourceInvoiceId));
         }
 
         private Task RequireReturnPermissionAsync(int userId, Func<ModulePermissionDto, bool> predicate, string deniedMessage) =>
@@ -259,7 +291,7 @@ namespace YKCoatings.Services
                 {
                     detail.ReturnID, detail.LineNumber, detail.ItemID, detail.UnitID,
                     detail.Quantity, detail.UnitPrice,
-                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
+                    TaxRate = await ResolveReturnTaxRateAsync(connection, detail.TaxRate, detail.ReturnID, current.InvoiceID, detail.InvoiceDetailID),
                     detail.BatchNumber, detail.ReturnReason,
                     ItemCondition = detail.ItemCondition == 0 ? 1 : detail.ItemCondition,
                     detail.InvoiceDetailID, detail.Notes
@@ -296,7 +328,7 @@ namespace YKCoatings.Services
                 new
                 {
                     detail.ReturnDetailID, detail.ItemID, detail.UnitID,
-                    detail.Quantity, detail.UnitPrice, TaxRate = await ApplyTaxEnabledAsync(detail.TaxRate),
+                    detail.Quantity, detail.UnitPrice, TaxRate = await ResolveReturnTaxRateAsync(connection, detail.TaxRate, current.ReturnID, current.InvoiceID, detail.InvoiceDetailID),
                     detail.BatchNumber, detail.ReturnReason, detail.ItemCondition, detail.Notes
                 });
 
@@ -351,7 +383,7 @@ namespace YKCoatings.Services
                     {
                         ReturnID = returnId, LineNumber = maxLine,
                         line.ItemID, line.UnitID,
-                        Quantity = line.ReturnQty, line.UnitPrice, TaxRate = await ApplyTaxEnabledAsync(line.TaxRate),
+                        Quantity = line.ReturnQty, line.UnitPrice, TaxRate = await ResolveReturnTaxRateAsync(connection, line.TaxRate, returnId, returnInvoiceId, line.InvoiceDetailID),
                         line.BatchNumber, line.ReturnReason,
                         ItemCondition = line.ItemCondition == 0 ? 1 : line.ItemCondition,
                         InvoiceDetailID = line.InvoiceDetailID

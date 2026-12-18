@@ -48,6 +48,11 @@ else
         </div>
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(taxSettingsWarning))
+    {
+        <div class="msg-luxury msg-error" role="alert" style="margin-bottom:12px">@taxSettingsWarning</div>
+    }
+
     @if (!string.IsNullOrWhiteSpace(printBrandingWarning))
     {
         <div class="msg-luxury msg-info" role="status" style="margin-bottom:12px">
@@ -280,6 +285,7 @@ else
     private string resultMessage = "";
     private bool resultSuccess = true;
     private string printBrandingWarning = "";
+    private string taxSettingsWarning = "";
     private bool isRefreshingPrintBranding = false;
     private bool hasChanges => editedValues.Any();
     private int changedCount => editedValues.Count;
@@ -319,6 +325,18 @@ else
                 if (loadedSetting == null || edit.Value == loadedSetting.SettingValue)
                     editedValues.Remove(edit.Key);
             }
+            var taxEnabledValue = settings.FirstOrDefault(s => s.SettingKey == "TaxEnabled")?.SettingValue?.Trim();
+            var taxRateValue = settings.FirstOrDefault(s => s.SettingKey == "DefaultTaxRate")?.SettingValue?.Trim();
+            taxSettingsWarning =
+                (taxEnabledValue != null && taxEnabledValue is not ("0" or "1")
+                    && !string.Equals(taxEnabledValue, "true", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(taxEnabledValue, "false", StringComparison.OrdinalIgnoreCase))
+                || (taxRateValue != null && (!decimal.TryParse(taxRateValue,
+                        System.Globalization.NumberStyles.Any,
+                        System.Globalization.CultureInfo.InvariantCulture, out var parsedTaxRate)
+                    || parsedTaxRate < 0 || parsedTaxRate > 100))
+                ? "تنبيه: قيمة إعدادات الضريبة غير صالحة؛ عوملت الضريبة كمعطلة حتى تصحيح TaxEnabled وDefaultTaxRate."
+                : "";
             settingsLoaded = true;
             return true;
         }

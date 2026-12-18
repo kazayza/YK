@@ -1,0 +1,20 @@
+@page "/reports/cheques"
+@inject ReportService ReportService
+
+<ReportShell Code="SCR_RPT_CHEQUES" Title="الشيكات"
+             Description="الشيكات المستحقة والمرتدة والمحصلة بالحالة والاستحقاق"
+             Load="ReportService.GetChequesAsync">
+    <ExtraFilters Context="f">
+        <div class="select-wrap-luxury">
+            <select @bind="f.Status">
+                <option value="">كل الحالات</option>
+                <option value="1">بالحافظة</option>
+                <option value="2">مقدم للبنك</option>
+                <option value="3">محصل</option>
+                <option value="4">مرتجع</option>
+                <option value="5">ملغي</option>
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+    </ExtraFilters>
+</ReportShell>

@@ -122,7 +122,7 @@ else
                         </button>
                         <button class="btn-act btn-ghost-act" @onclick="OpenCopyToCategoryDialogAsync">
                             <i class="bi bi-collection"></i>
-                            <span>نسخ إلى أصناف نفس التصنيف</span>
+                            <span>نسخ إلى أصناف التصنيف وفروعه</span>
                         </button>
                     }
                 </div>
@@ -449,9 +449,9 @@ else
                             </div>
                             <div class="form-group-modern fg-full">
                                 <label class="flabel">ملاحظات</label>
-                                <input class="finput" @bind="detailModel.Notes"
+                                <input class="finput" @bind="detailModel.Notes" maxlength="200"
                                        disabled="@(!CanEditLines || !perms.CanEdit)"
-                                       placeholder="ملاحظات اختيارية..." />
+                                       placeholder="ملاحظات اختيارية (200 حرف كحد أقصى)..." />
                             </div>
                         </div>
                         @if (CanEditLines && perms.CanEdit)
@@ -624,7 +624,7 @@ else
                                 {
                                     <tfoot>
                                         <tr class="total-row">
-                                            <td colspan="5" class="fw-600">إجمالي الكمية (كما أُدخلت)</td>
+                                            <td colspan="5" class="fw-600">@(HasMixedDetailUnits ? "إجمالي الكمية (وحدات مختلفة — مجموع رقمي فقط)" : "إجمالي الكمية")</td>
                                             <td class="tc fw-600">@TotalQuantity.ToString("N4")</td>
                                             <td colspan="3"></td>
                                             <td class="tc fw-600">@TotalNetQuantity.ToString("N4")</td>
@@ -849,6 +849,7 @@ else
                 <!-- ===== Tab 4: Costs ===== -->
                 @if (currentTab == 4)
                 {
+                    <p class="field-hint">التكاليف محسوبة من آخر سعر شراء حالي لكل مكوّن (ثم متوسط التكلفة ثم التكلفة المعيارية)، مطابقة لشبكة المكونات وقائمة الوصفات.</p>
                     <div class="costs-summary-grid">
                         <div class="cost-summary-card">
                             <div class="csc-icon" style="background:var(--yk-gold-10); color:var(--yk-gold-dark);">
@@ -1762,7 +1763,7 @@ else
     <div class="copy-dialog-overlay" @onclick="CloseCopyDialog">
         <div class="copy-dialog" @onclick:stopPropagation="true">
             <div class="copy-dialog-header">
-                <span>@(copyToCategory ? "نسخ إلى أصناف نفس التصنيف" : "نسخ التركيبة إلى صنف آخر")</span>
+                <span>@(copyToCategory ? "نسخ إلى أصناف التصنيف وفروعه" : "نسخ التركيبة إلى صنف آخر")</span>
                 <button type="button" class="row-btn" @onclick="CloseCopyDialog" title="إغلاق">
                     <i class="bi bi-x-lg"></i>
                 </button>
@@ -1778,7 +1779,7 @@ else
                             <option value="@item.Id">@item.Name</option>
                         }
                     </select>
-                    <p class="field-hint">ستُنسخ التركيبة كاملة (المكونات والمراحل) كمسودة بإصدار جديد للصنف المستهدف، وتُحدَّث التكاليف من الأسعار الحالية.</p>
+                    <p class="field-hint">ستُنسخ التركيبة كمسودة بإصدار جديد للصنف المستهدف بوحدة ناتجه الأساسية، وتُحدَّث التكاليف من الأسعار الحالية. المكونات والمراحل غير النشطة تُترك مع تنبيه في النتيجة.</p>
                 }
                 else if (isLoadingCopyTargets)
                 {
@@ -1786,11 +1787,11 @@ else
                 }
                 else if (!copyTargets.Any())
                 {
-                    <p class="field-hint">لا توجد أصناف أخرى في نفس تصنيف هذا المنتج.</p>
+                    <p class="field-hint">لا توجد أصناف أخرى في تصنيف هذا المنتج أو تصنيفاته الفرعية.</p>
                 }
                 else
                 {
-                    <p class="field-hint">ستُنسخ التركيبة كمسودة إلى الأصناف التالية. الأصناف التي لديها وصفة نشطة ستُترك دون نسخ.</p>
+                    <p class="field-hint">ستُنسخ التركيبة كمسودة إلى أصناف تصنيف المنتج وتصنيفاته الفرعية النشطة بكل أعماقها. الأصناف التي لديها وصفة نشطة أو التي ينشئ النسخ إليها مرجعية دائرية ستُترك دون نسخ.</p>
                     <div class="copy-target-list">
                         @foreach (var target in copyTargets)
                         {
@@ -1800,9 +1801,9 @@ else
                                 {
                                     <span class="field-hint warning">ستُترك: توجد وصفة نشطة</span>
                                 }
-                                else if (target.IsComponentOfSource)
+                                else if (target.WouldCreateCycle)
                                 {
-                                    <span class="field-hint warning">سيُترك: مكوّن داخل الوصفة</span>
+                                    <span class="field-hint warning">سيُترك: مكوّن أو بديل داخل الوصفة أو يعتمد عليها</span>
                                 }
                                 else
                                 {
@@ -1816,7 +1817,7 @@ else
             <div class="copy-dialog-actions">
                 <button type="button" class="btn-act btn-ghost-act" @onclick="CloseCopyDialog" disabled="@isCopying">إلغاء</button>
                 <button type="button" class="btn-act btn-primary-act" @onclick="ExecuteCopyAsync"
-                        disabled="@(isCopying || (!copyToCategory && copyTargetItemId <= 0) || (copyToCategory && !copyTargets.Any(t => !t.HasActiveBOM && !t.IsComponentOfSource)))">
+                        disabled="@(isCopying || (!copyToCategory && copyTargetItemId <= 0) || (copyToCategory && !copyTargets.Any(t => !t.HasActiveBOM && !t.WouldCreateCycle)))">
                     <i class="bi bi-copy"></i>
                     <span>@(isCopying ? "جارٍ النسخ..." : "تنفيذ النسخ")</span>
                 </button>
@@ -2057,6 +2058,11 @@ else
         }
         if (detailModel.ItemID <= 0)  { await Alert("يجب اختيار الصنف");     return; }
         if (detailModel.UnitID <= 0)  { await Alert("يجب اختيار الوحدة");    return; }
+        if (detailModel.Notes is { Length: > 200 })
+        {
+            await Alert($"ملاحظات المكوّن طويلة ({detailModel.Notes.Length} حرفاً)؛ الحد الأقصى 200 حرف، اختصرها ثم احفظ.");
+            return;
+        }
         if (detailModel.StageNumber <= 0) detailModel.StageNumber = 1;
 
         var isPercentageMode = IsPercentageMode;
@@ -2097,6 +2103,14 @@ else
                 bom.ProductItemID, detailModel.ItemID, detailModel.BOMDetailID))
         {
             await Alert("إضافة هذا المنتج ستُنشئ وصفة دائرية؛ اختر منتجاً لا يعتمد مباشرة أو بشكل غير مباشر على المنتج الحالي.");
+            return;
+        }
+
+        if (detailModel.SubstituteItemID.HasValue &&
+            await BomService.WouldCreateCircularBOMAsync(
+                bom.ProductItemID, detailModel.SubstituteItemID.Value, detailModel.BOMDetailID))
+        {
+            await Alert("بديل هذا المكوّن يعتمد مباشرة أو بشكل غير مباشر على المنتج الحالي؛ اختر بديلاً آخر.");
             return;
         }
 
@@ -2258,6 +2272,7 @@ else
         .Where(row => row.InputPercentage.HasValue)
         .Sum(row => row.InputPercentage.GetValueOrDefault());
 
+    private bool HasMixedDetailUnits => details.Select(row => row.UnitID).Distinct().Count() > 1;
     private decimal TotalQuantity => details.Sum(row => row.Quantity);
     private decimal TotalNetQuantity => details.Sum(row => row.NetQuantity);
     private decimal TotalLineCost => details.Sum(row => row.LineCost);
@@ -2582,6 +2597,8 @@ else
                     report += "\n\nنُسخ إلى:\n" + string.Join("\n", r.Result.Copied);
                 if (r.Result.Skipped.Any())
                     report += "\n\nتُرك:\n" + string.Join("\n", r.Result.Skipped);
+                if (r.Result.Warnings.Any())
+                    report += "\n\nتنبيهات:\n" + string.Join("\n", r.Result.Warnings);
                 await Alert(report);
                 if (r.Success)
                     showCopyDialog = false;

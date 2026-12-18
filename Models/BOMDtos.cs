@@ -190,14 +190,17 @@
         public int ItemID { get; set; }
         public string ItemCode { get; set; } = "";
         public string ItemName { get; set; } = "";
+        public int PrimaryUnitID { get; set; }
         public bool HasActiveBOM { get; set; }
-        public bool IsComponentOfSource { get; set; }
+        // المستهدف مكوّن أو بديل في الوصفة الأصلية أو يعتمد عليها عبر أي عمق.
+        public bool WouldCreateCycle { get; set; }
     }
 
     public class BOMCopyResultDto
     {
         public List<string> Copied { get; set; } = new();
         public List<string> Skipped { get; set; } = new();
+        public List<string> Warnings { get; set; } = new();
     }
 
 }

@@ -35,9 +35,11 @@ namespace YKCoatings.Services
 
         // تطبيع ضريبة رأس الفاتورة وفق إعدادات النظام: عند تعطيل الضريبة تصبح
         // الفاتورة بدون ضريبة حتمًا، وعند التفعيل تُستبدل النسبة الصفرية بالافتراضية.
-        private async Task NormalizeHeaderTaxAsync(SalesInvoiceHeaderDto header)
+        private async Task NormalizeHeaderTaxAsync(
+            SalesInvoiceHeaderDto header, bool preserveExistingTax = false)
         {
             var tax = await _settings.GetTaxSettingsAsync();
+            if (preserveExistingTax) return;
             if (!tax.Enabled)
             {
                 header.IsTaxable = false;
@@ -92,7 +94,7 @@ namespace YKCoatings.Services
                             si.CustomerID, c.CustomerCode, c.CustomerNameAr,
                             si.SalesOrderID, so.SONumber AS LinkedSONumber,
                             si.DeliveryID, CAST(NULL AS NVARCHAR(50)) AS LinkedDeliveryNumber,
-                            ISNULL(si.IsTaxable,1) AS IsTaxable, ISNULL(si.TaxRate,14) AS TaxRate,
+                            ISNULL(si.IsTaxable,1) AS IsTaxable, ISNULL(si.TaxRate,0) AS TaxRate,
                             ISNULL(si.SubTotal,0) AS SubTotal, ISNULL(si.DiscountAmount,0) AS DiscountAmount,
                             ISNULL(si.TaxAmount,0) AS TaxAmount, ISNULL(si.TotalAmount,0) AS TotalAmount,
                             ISNULL(si.PaidAmount,0) AS PaidAmount,
@@ -138,7 +140,7 @@ namespace YKCoatings.Services
                             si.CustomerID, c.CustomerNameAr, c.CustomerCode,
                             si.SalesOrderID, so.SONumber AS LinkedSONumber,
                             si.DeliveryID, CAST(NULL AS NVARCHAR(50)) AS LinkedDeliveryNumber,
-                            ISNULL(si.IsTaxable,1) AS IsTaxable, ISNULL(si.TaxRate,14) AS TaxRate,
+                            ISNULL(si.IsTaxable,1) AS IsTaxable, ISNULL(si.TaxRate,0) AS TaxRate,
                             si.PaymentTermID, pt.TermNameAr AS PaymentTermName,
                             si.DueDate,
                             si.CurrencyID, cur.CurrencyCode, cur.Symbol AS CurrencySymbol,
@@ -295,7 +297,8 @@ SELECT
     ISNULL(sod.DeliveredQty,0) AS DeliveredQty,
     ISNULL(sod.RemainingQty, sod.OrderedQty-ISNULL(sod.DeliveredQty,0)) AS RemainingQty,
     ISNULL(sod.UnitPrice,0) AS UnitPrice,
-    ISNULL(sod.DiscountPercent,0) AS DiscountPercent
+    ISNULL(sod.DiscountPercent,0) AS DiscountPercent,
+    ISNULL(sod.TaxRate,0) AS TaxRate
 FROM dbo.SalesOrders so
 INNER JOIN dbo.SalesOrderDetails sod ON sod.SalesOrderID=so.SalesOrderID
 INNER JOIN dbo.Items i ON i.ItemID=sod.ItemID
@@ -340,7 +343,6 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الخصم يجب أن تكون بين صفر و100.");
             if (header.TaxRate < 0 || header.TaxRate > 100)
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الضريبة يجب أن تكون بين صفر و100.");
-            await NormalizeHeaderTaxAsync(header);
             if (header.InvoiceSource == 1 || header.DeliveryID.GetValueOrDefault() > 0)
                 throw new InvalidOperationException("إنشاء فاتورة من إذن تسليم غير مدعوم بالمخطط ومسار الترحيل الحالي؛ استخدم الفاتورة المباشرة.");
 
@@ -367,6 +369,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
             {
                 throw new InvalidOperationException("لا يمكن ربط سطور أمر بيع بفاتورة مباشرة.");
             }
+            if (invoiceSource != 2) await NormalizeHeaderTaxAsync(header);
 
             using var connection = CreateConnection();
             await connection.OpenAsync();
@@ -414,7 +417,8 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                               ISNULL(sod.DeliveredQty,0) AS DeliveredQty,
                               ISNULL(sod.RemainingQty, sod.OrderedQty-ISNULL(sod.DeliveredQty,0)) AS RemainingQty,
                               ISNULL(sod.UnitPrice,0) AS UnitPrice,
-                              ISNULL(sod.DiscountPercent,0) AS DiscountPercent
+                              ISNULL(sod.DiscountPercent,0) AS DiscountPercent,
+                              ISNULL(sod.TaxRate,0) AS TaxRate
                           FROM dbo.SalesOrderDetails sod WITH (UPDLOCK, HOLDLOCK)
                           INNER JOIN dbo.SalesOrders so WITH (UPDLOCK, HOLDLOCK) ON so.SalesOrderID=sod.SalesOrderID
                           INNER JOIN dbo.Items i ON i.ItemID=sod.ItemID
@@ -426,6 +430,15 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
 
                     if (storedOrderLines.Count != requestedOrderLines.Count)
                         throw new InvalidOperationException("تغيرت سطور أمر البيع أو لم تعد تتبع الأمر المحدد؛ أعد تحميل الأمر.");
+                    // Tax follows the approved order lines even if tax was later disabled.
+                    header.IsTaxable = storedOrderLines.Any(l => l.TaxRate > 0);
+                    header.TaxRate = storedOrderLines.Max(l => l.TaxRate);
+                    await PriceResolution.ValidateSalesLinesAsync(connection,
+                        header.CustomerID, null, header.CurrencyID, header.InvoiceDate,
+                        storedOrderLines.Select(l => new PriceResolution.SalesLineForValidation(
+                            l.ItemID, l.UnitID,
+                            requestedOrderLines.First(r => r.SalesOrderDetailID == l.SalesOrderDetailID).InvoiceQty,
+                            l.UnitPrice, l.DiscountPercent)).ToList(), transaction);
                 }
 
                 var sql = @"INSERT INTO dbo.SalesInvoices
@@ -463,12 +476,11 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 if (invoiceSource == 2)
                 {
                     var requestedById = selectedLines!.ToDictionary(line => line.SalesOrderDetailID);
-                    var taxRate = header.IsTaxable ? header.TaxRate : 0;
                     var lineNumber = 0;
                     foreach (var orderLine in storedOrderLines)
                     {
                         var request = requestedById[orderLine.SalesOrderDetailID];
-                        if (orderLine.UnitPrice < 0 || orderLine.DiscountPercent < 0 || orderLine.DiscountPercent > 100)
+                        if (orderLine.UnitPrice <= 0 || orderLine.DiscountPercent < 0 || orderLine.DiscountPercent > 100)
                             throw new InvalidOperationException($"سعر أو خصم سطر أمر البيع {orderLine.SalesOrderDetailID} غير صالح.");
 
                         await ResolveToPrimaryUnitFactorAsync(connection, transaction, orderLine.ItemID, orderLine.UnitID);
@@ -482,12 +494,13 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                             Quantity = request.InvoiceQty,
                             UnitPrice = orderLine.UnitPrice,
                             DiscountPercent = orderLine.DiscountPercent,
-                            TaxRate = taxRate,
-                            IsTaxable = header.IsTaxable,
+                            TaxRate = orderLine.TaxRate,
+                            IsTaxable = orderLine.TaxRate > 0,
                             SalesOrderDetailID = orderLine.SalesOrderDetailID
                         };
                         insertedDetailIds.Add(await InsertInvoiceDetailCoreAsync(
-                            connection, transaction, invoiceLine, newId, lineNumber, header.IsTaxable, taxRate));
+                            connection, transaction, invoiceLine, newId, lineNumber,
+                            orderLine.TaxRate > 0, orderLine.TaxRate));
                     }
                 }
 
@@ -533,8 +546,6 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الخصم يجب أن تكون بين صفر و100.");
             if (header.TaxRate < 0 || header.TaxRate > 100)
                 throw new ArgumentOutOfRangeException(nameof(header), "نسبة الضريبة يجب أن تكون بين صفر و100.");
-            await NormalizeHeaderTaxAsync(header);
-
             using var connection = CreateConnection();
             await connection.OpenAsync();
             using var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
@@ -547,9 +558,11 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
 
                 var current = await connection.QueryFirstOrDefaultAsync<(
                     int InvoiceStatus, string? Notes, int? SalesOrderID, int InvoiceSource,
-                    int? CurrencyID, decimal ExchangeRate)>(
+                    int? CurrencyID, decimal ExchangeRate, bool IsTaxable, decimal TaxRate, decimal TaxAmount)>(
                     @"SELECT InvoiceStatus, Notes, SalesOrderID, ISNULL(InvoiceSource,3) AS InvoiceSource,
-                             CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate
+                             CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate,
+                             ISNULL(IsTaxable,0) AS IsTaxable, ISNULL(TaxRate,0) AS TaxRate,
+                             ISNULL(TaxAmount,0) AS TaxAmount
                       FROM dbo.SalesInvoices WITH (UPDLOCK, HOLDLOCK)
                       WHERE InvoiceID=@ID",
                     new { ID = header.InvoiceID }, transaction);
@@ -563,6 +576,18 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                     throw new InvalidOperationException("فاتورة إذن التسليم غير مدعومة بمسار الترحيل الحالي؛ لا يمكن تعديلها.");
                 if (current.InvoiceSource == 2 && current.SalesOrderID.GetValueOrDefault() <= 0)
                     throw new InvalidOperationException("الفاتورة المرتبطة بأمر بيع لا تحتوي رقم الأمر.");
+                var taxSettings = await _settings.GetTaxSettingsAsync();
+                var storedTaxed = current.IsTaxable || current.TaxRate > 0 || current.TaxAmount > 0;
+                if (!taxSettings.Enabled && storedTaxed)
+                {
+                    // Frozen: editing after tax was disabled must not wipe stored tax.
+                    header.IsTaxable = current.IsTaxable;
+                    header.TaxRate = current.TaxRate;
+                }
+                else
+                {
+                    await NormalizeHeaderTaxAsync(header);
+                }
                 if (current.SalesOrderID.GetValueOrDefault() > 0)
                 {
                     var orderCustomerId = await connection.QueryFirstOrDefaultAsync<int?>(
@@ -615,11 +640,13 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 await connection.ExecuteAsync(
                     @"UPDATE dbo.SalesInvoiceDetails
                       SET TaxRate=@TaxRate
-                      WHERE InvoiceID=@InvoiceID",
+                      WHERE InvoiceID=@InvoiceID
+                        AND (@ClearAll = 1 OR (ISNULL(TaxRate,0) > 0 AND SODetailID IS NULL))",
                     new
                     {
                         InvoiceID = header.InvoiceID,
-                        TaxRate = header.IsTaxable ? header.TaxRate : 0
+                        TaxRate = header.IsTaxable ? header.TaxRate : 0,
+                        ClearAll = header.IsTaxable ? 0 : 1
                     }, transaction);
 
                 await connection.ExecuteAsync(
@@ -661,14 +688,14 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 throw new ArgumentOutOfRangeException(nameof(detail), "أدخل كمية أكبر من صفر.");
             if (decimal.Round(detail.Quantity, 4) != detail.Quantity)
                 throw new ArgumentOutOfRangeException(nameof(detail), "دقة الكمية لا تتجاوز أربع خانات عشرية حسب مخطط الفاتورة.");
-            if (detail.UnitPrice < 0)
-                throw new ArgumentOutOfRangeException(nameof(detail), "سعر الوحدة لا يمكن أن يكون سالباً.");
+            if (detail.UnitPrice <= 0)
+                throw new ArgumentOutOfRangeException(nameof(detail), "سعر الوحدة يجب أن يكون أكبر من صفر.");
             if (detail.DiscountPercent < 0 || detail.DiscountPercent > 100)
                 throw new ArgumentOutOfRangeException(nameof(detail), "نسبة الخصم يجب أن تكون بين صفر و100.");
 
             var discountAmount = detail.UnitPrice * detail.Quantity * detail.DiscountPercent / 100m;
             var lineTotal = detail.UnitPrice * detail.Quantity - discountAmount;
-            var taxRate = isTaxable ? Math.Max(0, invoiceTaxRate) : 0;
+            var taxRate = isTaxable ? Math.Clamp(detail.TaxRate, 0m, 100m) : 0;
             var taxAmount = isTaxable ? lineTotal * taxRate / 100m : 0;
             var lineTotalWithTax = lineTotal + taxAmount;
 
@@ -727,10 +754,10 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
 
                 var invoice = await connection.QueryFirstOrDefaultAsync<(
                     int InvoiceStatus, int? SalesOrderID, int InvoiceSource, bool IsTaxable, decimal TaxRate,
-                    int? CurrencyID, decimal ExchangeRate)>(
+                    int? CurrencyID, decimal ExchangeRate, int CustomerID, DateTime InvoiceDate)>(
                     @"SELECT InvoiceStatus, SalesOrderID, ISNULL(InvoiceSource,3) AS InvoiceSource,
-                             ISNULL(IsTaxable,1) AS IsTaxable, ISNULL(TaxRate,14) AS TaxRate,
-                             CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate
+                             ISNULL(IsTaxable,0) AS IsTaxable, ISNULL(TaxRate,0) AS TaxRate,
+                             CurrencyID, ISNULL(ExchangeRate,1) AS ExchangeRate, CustomerID, InvoiceDate
                       FROM dbo.SalesInvoices WITH (UPDLOCK, HOLDLOCK)
                       WHERE InvoiceID=@ID",
                     new { ID = detail.InvoiceID }, transaction);
@@ -750,10 +777,11 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                         throw new InvalidOperationException("اختر سطر أمر البيع لربط تفصيل الفاتورة به.");
 
                     var orderLine = await connection.QueryFirstOrDefaultAsync<(
-                        int SODetailID, int ItemID, int UnitID, decimal UnitPrice, decimal DiscountPercent)>(
+                        int SODetailID, int ItemID, int UnitID, decimal UnitPrice, decimal DiscountPercent, decimal TaxRate)>(
                         @"SELECT sod.SODetailID, sod.ItemID, sod.UnitID,
                                  ISNULL(sod.UnitPrice,0) AS UnitPrice,
-                                 ISNULL(sod.DiscountPercent,0) AS DiscountPercent
+                                 ISNULL(sod.DiscountPercent,0) AS DiscountPercent,
+                                 ISNULL(sod.TaxRate,0) AS TaxRate
                           FROM dbo.SalesOrderDetails sod WITH (UPDLOCK, HOLDLOCK)
                           INNER JOIN dbo.SalesOrders so WITH (UPDLOCK, HOLDLOCK)
                               ON so.SalesOrderID=sod.SalesOrderID AND so.SOStatus=3
@@ -768,6 +796,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                     // السعر والخصم من السطر الأصلي؛ لا يقبل تعديل صامت لقيم الأمر من واجهة الفاتورة.
                     detail.UnitPrice = orderLine.UnitPrice;
                     detail.DiscountPercent = orderLine.DiscountPercent;
+                    detail.TaxRate = orderLine.TaxRate;
                 }
                 else if (detail.SalesOrderDetailID.HasValue)
                 {
@@ -775,6 +804,8 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 }
 
                 await ResolveToPrimaryUnitFactorAsync(connection, transaction, detail.ItemID, detail.UnitID);
+                await PriceResolution.ValidateSalesLinesAsync(connection, invoice.CustomerID, null, invoice.CurrencyID, invoice.InvoiceDate,
+                    new[] { new PriceResolution.SalesLineForValidation(detail.ItemID, detail.UnitID, detail.Quantity, detail.UnitPrice, detail.DiscountPercent) }, transaction);
                 var maxLine = await connection.QueryFirstOrDefaultAsync<int>(
                     "SELECT ISNULL(MAX(LineNumber),0) FROM dbo.SalesInvoiceDetails WHERE InvoiceID=@ID",
                     new { ID = detail.InvoiceID }, transaction);
@@ -782,7 +813,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
 
                 newId = await InsertInvoiceDetailCoreAsync(
                     connection, transaction, detail, detail.InvoiceID, detail.LineNumber,
-                    invoice.IsTaxable, invoice.TaxRate);
+                    invoice.IsTaxable || detail.TaxRate > 0, detail.TaxRate);
                 await connection.ExecuteAsync("EXEC dbo.sp_RecalcSalesInvoiceTotals @InvoiceID",
                     new { InvoiceID = detail.InvoiceID }, transaction);
                 transaction.Commit();
@@ -802,6 +833,72 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
             await _audit.WriteAuditLogAsync(userId, 1, "SalesInvoiceDetails", newId.ToString(),
                 moduleName: "SCR_SINV", description: $"إضافة سطر في فاتورة مبيعات رقم {detail.InvoiceID}");
             return newId;
+        }
+
+
+        private static async Task ValidateStoredInvoiceLinesAsync(
+            SqlConnection connection, IDbTransaction? transaction, int invoiceId)
+        {
+            var header = await connection.QueryFirstOrDefaultAsync<(
+                int CustomerID, int? CurrencyID, DateTime InvoiceDate)>(
+                @"SELECT CustomerID, CurrencyID, InvoiceDate
+                  FROM dbo.SalesInvoices WHERE InvoiceID=@ID",
+                new { ID = invoiceId }, transaction);
+            var lines = (await connection.QueryAsync<PriceResolution.SalesLineForValidation>(@"
+SELECT ItemID, UnitID, Quantity, UnitPrice, ISNULL(DiscountPercent,0) AS DiscountPercent
+FROM dbo.SalesInvoiceDetails WHERE InvoiceID=@ID", new { ID = invoiceId }, transaction)).ToList();
+            await PriceResolution.ValidateSalesLinesAsync(
+                connection, header.CustomerID, null, header.CurrencyID, header.InvoiceDate, lines, transaction);
+        }
+
+        // Reprice one draft, non-order-linked detail (customer-change reprice).
+        public async Task UpdateDetailPriceAsync(int detailId, decimal unitPrice, int userId)
+        {
+            using var connection = CreateConnection();
+            await connection.OpenAsync();
+            using var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+            try
+            {
+                var info = await connection.QueryFirstOrDefaultAsync<(
+                    int InvoiceID, int InvoiceStatus, int? SODetailID, int ItemID, int UnitID,
+                    decimal Quantity, decimal DiscountPercent, decimal TaxRate,
+                    int CustomerID, int? CurrencyID, DateTime InvoiceDate, bool IsTaxable)>(@"
+SELECT sid.InvoiceID, si.InvoiceStatus, sid.SODetailID, sid.ItemID, sid.UnitID,
+       sid.Quantity, ISNULL(sid.DiscountPercent,0) AS DiscountPercent,
+       ISNULL(sid.TaxRate,0) AS TaxRate, si.CustomerID, si.CurrencyID, si.InvoiceDate,
+       ISNULL(si.IsTaxable,0) AS IsTaxable
+FROM dbo.SalesInvoiceDetails sid WITH (UPDLOCK,HOLDLOCK)
+INNER JOIN dbo.SalesInvoices si WITH (UPDLOCK,HOLDLOCK) ON si.InvoiceID=sid.InvoiceID
+WHERE sid.InvoiceDetailID=@ID", new { ID = detailId }, transaction);
+                if (info.InvoiceID == 0) throw new KeyNotFoundException("سطر الفاتورة غير موجود.");
+                if (info.InvoiceStatus != 1)
+                    throw new InvalidOperationException("لا يمكن تعديل سطر فاتورة ليست في حالة مسودة.");
+                if (info.SODetailID.GetValueOrDefault() > 0)
+                    throw new InvalidOperationException("سطر مرتبط بأمر بيع؛ لا يمكن تغيير سعره من الفاتورة.");
+                var permissions = await GetCurrentInvoicePermissionsAsync(userId);
+                await EnsureCanEditDraftAsync(connection, transaction, info.InvoiceID, userId, permissions);
+                await PriceResolution.ValidateSalesLinesAsync(connection, info.CustomerID, null, info.CurrencyID, info.InvoiceDate,
+                    new[] { new PriceResolution.SalesLineForValidation(info.ItemID, info.UnitID, info.Quantity, unitPrice, info.DiscountPercent) }, transaction);
+                var discountAmount = unitPrice * info.Quantity * info.DiscountPercent / 100m;
+                var lineTotal = unitPrice * info.Quantity - discountAmount;
+                var taxAmount = info.IsTaxable ? lineTotal * info.TaxRate / 100m : 0;
+                await connection.ExecuteAsync(@"
+UPDATE dbo.SalesInvoiceDetails
+SET UnitPrice=@UnitPrice, DiscountAmount=@DiscountAmount, LineTotal=@LineTotal,
+    TaxAmount=@TaxAmount, LineTotalWithTax=@LineTotalWithTax
+WHERE InvoiceDetailID=@ID",
+                    new { ID = detailId, UnitPrice = unitPrice, DiscountAmount = discountAmount,
+                          LineTotal = lineTotal, TaxAmount = taxAmount,
+                          LineTotalWithTax = lineTotal + taxAmount }, transaction);
+                await connection.ExecuteAsync("EXEC dbo.sp_RecalcSalesInvoiceTotals @InvoiceID",
+                    new { InvoiceID = info.InvoiceID }, transaction);
+                transaction.Commit();
+            }
+            catch
+            {
+                try { transaction.Rollback(); } catch { }
+                throw;
+            }
         }
 
         // ==========================================
@@ -906,6 +1003,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 await EnsureLinkedSalesOrderLocalCurrencyAsync(
                     connection, transaction, info.SalesOrderID);
                 if (info.DetailCount == 0) throw new InvalidOperationException("لا يمكن إرسال فاتورة بدون أصناف.");
+                await ValidateStoredInvoiceLinesAsync(connection, transaction, invoiceId);
                 if (info.MissingWarehouseCount > 0)
                     throw new InvalidOperationException("اختر مخزناً للفواتير أو لسطورها قبل إرسالها للاعتماد.");
                 if (info.InvoiceSource == 2 && info.SalesOrderID.GetValueOrDefault() <= 0)
@@ -1008,6 +1106,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                 if (info.PaidAmount > 0)
                     throw new InvalidOperationException("يوجد مبلغ مدفوع مسبقاً لكن مسار ترحيل الدفعات غير متاح لهذه الفاتورة؛ لم يتم اعتمادها.");
                 if (info.DetailCount == 0) throw new InvalidOperationException("لا يمكن اعتماد فاتورة بدون أصناف.");
+                await ValidateStoredInvoiceLinesAsync(connection, transaction, invoiceId);
                 if (info.MissingWarehouseCount > 0)
                     throw new InvalidOperationException("يوجد سطر بلا مخزن؛ لم يتم اعتماد الفاتورة.");
                 if (info.InvoiceSource == 2 && info.SalesOrderID.GetValueOrDefault() <= 0)

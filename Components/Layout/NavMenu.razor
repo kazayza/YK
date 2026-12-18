@@ -211,6 +211,7 @@ else
     /// <summary>لون الموديول: من الخريطة الدلالية، أو من أول شاشة فرعية، أو من اللوحة حسب المعرّف (ثابت)</summary>
     private string GetModuleColor(ModulePermissionDto mod, List<ModulePermissionDto> kids)
     {
+        if (!string.IsNullOrWhiteSpace(mod.ModuleCode) && mod.ModuleCode.StartsWith("SCR_RPT", StringComparison.OrdinalIgnoreCase)) return "#D4AF37";
         if (!string.IsNullOrWhiteSpace(mod.ModuleCode) && ColorByCode.TryGetValue(mod.ModuleCode, out var c)) return c;
         foreach (var k in kids)
         {

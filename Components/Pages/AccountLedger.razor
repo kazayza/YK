@@ -1,7 +1,8 @@
-@page "/account-ledger"
+﻿@page "/account-ledger"
 @using YKCoatings.Services
 @using YKCoatings.Models
 @inject AccountingService AccountingService
+@inject ReportService ReportService
 @inject LookupService LookupService
 @inject UserSessionService UserSession
 @inject Microsoft.Extensions.Logging.ILogger<AccountLedger> Logger
@@ -30,6 +31,7 @@ else
                     <span class="lh-badge"><span class="lh-dot"></span>@ledger.Count حركة</span>
                     @if(ledger.Any()){<span class="lh-badge" style="background:rgba(16,185,129,.1);color:#059669">رصيد: @ledger.LastOrDefault()?.RunningBalance.ToString("#,##0.00")</span>}
                 }
+                <ReportExportButtons Code="SCR_LEDGER" LoadTable="() => ReportService.GetAccountLedgerTableAsync(selectedAccountId, filterFrom, filterTo)" />
             </div>
         </div>
     </div>

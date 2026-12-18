@@ -31,5 +31,13 @@ namespace YKCoatings.Models
         public decimal ClosingBalance { get; set; }
         public DateTime? FromDate { get; set; }
         public DateTime? ToDate { get; set; }
+        // رصيد الكشف عن كل الحركات المعتمدة دون التقيد بفترة العرض؛
+        // هو الأساس الصحيح للمقارنة بالرصيد الحالي في النظام عند تصفية الفترة.
+        public decimal FullStatementBalance { get; set; }
+        // فرق التسوية = الرصيد الحالي في النظام - رصيد الكشف عن كل الحركات المعتمدة.
+        // الصفر يعني التطابق؛ وأي قيمة أخرى تظهر صراحة ولا تُخفى داخل الحركات.
+        public decimal ReconciliationDifference { get; set; }
+        // ملاحظات نطاق الكشف: ما يشمله وما لا يشمله، وتظهر على الشاشة وفي الطباعة.
+        public List<string> Notes { get; set; } = new();
     }
 }

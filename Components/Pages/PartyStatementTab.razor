@@ -29,6 +29,11 @@
         }
     </div>
 
+    @if (!string.IsNullOrEmpty(validationError))
+    {
+        <div class="msg-luxury msg-error" role="alert" style="margin-bottom:10px">@validationError</div>
+    }
+
     @if (isLoading && statement == null)
     {
         <div class="loading-luxury small" role="status"><div class="loader-luxury"></div>جاري تحميل كشف الحساب...</div>
@@ -46,11 +51,12 @@
     }
     else if (statement != null)
     {
-        @if (IsSupplier && statement.RecordedOpeningBalance != 0)
+        <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">
+            الفترة المعروضة: @DisplayedPeriodText — والطباعة تكون عن هذه الفترة المعروضة نفسها.
+        </div>
+        @foreach (var note in statement.Notes)
         {
-            <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">
-                الرصيد الافتتاحي المسجل في بيانات المورد @statement.RecordedOpeningBalance.ToString("#,##0.00") ج.م لا يدخل في رصيد النظام الحالي، لذا لا يشمله هذا الكشف.
-            </div>
+            <div class="msg-luxury msg-info" role="status" style="margin-bottom:10px">@note</div>
         }
         <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury">
             <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>المستند</th><th>الحالة</th><th>@DebitLabel</th><th>@CreditLabel</th><th>الرصيد</th></tr></thead>
@@ -84,12 +90,35 @@
                 }
             </tbody>
             <tfoot><tr class="total-row-luxury">
-                <td colspan="5" class="td-name">الإجمالي</td>
+                <td colspan="5" class="td-name">الإجمالي ورصيد آخر الفترة المعروضة</td>
                 <td class="num-cell bal-danger"><strong>@statement.TotalDebit.ToString("#,##0.00")</strong></td>
                 <td class="num-cell bal-ok"><strong>@statement.TotalCredit.ToString("#,##0.00")</strong></td>
                 <td class="num-cell"><strong>@statement.ClosingBalance.ToString("#,##0.00") ج.م</strong></td>
             </tr></tfoot>
         </table></div></div>
+
+        <div class="table-card-luxury" style="margin-top:12px"><div class="table-responsive"><table class="table-luxury">
+            <tbody>
+                <tr>
+                    <td>رصيد الكشف عن كل الحركات المعتمدة (دون التقيد بالفترة المعروضة)</td>
+                    <td class="num-cell"><strong>@statement.FullStatementBalance.ToString("#,##0.00") ج.م</strong></td>
+                </tr>
+                <tr>
+                    <td>الرصيد الحالي في النظام</td>
+                    <td class="num-cell"><strong>@statement.SystemCurrentBalance.ToString("#,##0.00") ج.م</strong></td>
+                </tr>
+                <tr class="@(statement.ReconciliationDifference != 0 ? "statement-diff-row" : "")">
+                    <td><strong>فرق التسوية (الرصيد الحالي في النظام - رصيد الكشف عن كل الحركات المعتمدة)</strong></td>
+                    <td class="num-cell"><strong>@statement.ReconciliationDifference.ToString("#,##0.00") ج.م</strong></td>
+                </tr>
+            </tbody>
+        </table></div></div>
+        @if (statement.ReconciliationDifference != 0)
+        {
+            <div class="msg-luxury msg-error" role="alert" style="margin-top:10px">
+                يوجد فرق تسوية بين رصيد الكشف عن كل الحركات المعتمدة والرصيد الحالي في النظام؛ يلزم مراجعته قبل الاعتماد على أيٍّ منهما. وقد ينشأ لدى المورد عن مستندات غير معتمدة يحتسبها رصيد النظام الحالي ولا تظهر في هذا الكشف.
+            </div>
+        }
     }
 </div>
 
@@ -97,6 +126,7 @@
 .statement-filter{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
 .statement-filter .form-field{min-width:160px}
 .statement-opening-row td{background:#fef9e7}
+.statement-diff-row td{background:#fef2f2;color:#991b1b}
 </style>
 
 @code {
@@ -113,6 +143,7 @@
     private bool loadFailed;
     private bool loadDenied;
     private string loadError = string.Empty;
+    private string validationError = string.Empty;
     private int loadedPartyId;
     private string loadedPartyType = string.Empty;
 
@@ -124,6 +155,20 @@
         ? $"{statement.Lines.Count} حركة - الرصيد الحالي في النظام: {statement.SystemCurrentBalance:#,##0.00} ج.م"
         : isLoading ? "جارٍ تحميل كشف الحساب..."
         : loadFailed || loadDenied ? "غير متاح" : "—";
+    private string DisplayedPeriodText => statement == null
+        ? "—"
+        : !statement.FromDate.HasValue && !statement.ToDate.HasValue
+            ? "كل الحركات"
+            : $"{(statement.FromDate.HasValue ? statement.FromDate.Value.ToString("dd/MM/yyyy") : "من البداية")} — {(statement.ToDate.HasValue ? statement.ToDate.Value.ToString("dd/MM/yyyy") : "دون حد نهائي")}";
+
+    private bool ValidateFilterPeriod()
+    {
+        validationError = fromDate.HasValue && toDate.HasValue
+            && fromDate.Value.Date > toDate.Value.Date
+            ? "تاريخ البداية يجب ألا يكون بعد تاريخ النهاية؛ صحّح الفترة ثم اضغط «عرض»."
+            : string.Empty;
+        return string.IsNullOrEmpty(validationError);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -135,12 +180,18 @@
     {
         fromDate = null;
         toDate = null;
+        validationError = string.Empty;
         await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
         if (PartyId <= 0 || isLoading) return;
+        if (!ValidateFilterPeriod())
+        {
+            StateHasChanged();
+            return;
+        }
         isLoading = true;
         loadFailed = false;
         loadDenied = false;
@@ -155,6 +206,10 @@
             loadedPartyType = PartyType;
             if (OnLoaded.HasDelegate)
                 await OnLoaded.InvokeAsync(statement);
+        }
+        catch (ArgumentException ex)
+        {
+            validationError = ex.Message;
         }
         catch (UnauthorizedAccessException)
         {
@@ -177,15 +232,23 @@
 
     private async Task PrintAsync()
     {
-        if (PartyId <= 0 || isPrinting) return;
+        if (PartyId <= 0 || isPrinting || statement == null || loadedPartyId != PartyId) return;
         isPrinting = true;
         StateHasChanged();
         try
         {
+            // الطباعة عن فترة الكشف المعروض نفسه، لا عن حقلي التصفية الحاليين؛
+            // فقد يكون المستخدم غيّرهما دون ضغط «عرض» بعد.
             var html = IsSupplier
-                ? await StatementService.GenerateSupplierStatementHtmlAsync(PartyId, fromDate, toDate)
-                : await StatementService.GenerateCustomerStatementHtmlAsync(PartyId, fromDate, toDate);
+                ? await StatementService.GenerateSupplierStatementHtmlAsync(
+                    PartyId, statement.FromDate, statement.ToDate)
+                : await StatementService.GenerateCustomerStatementHtmlAsync(
+                    PartyId, statement.FromDate, statement.ToDate);
             await JS.InvokeVoidAsync("printHtml", html);
+        }
+        catch (ArgumentException ex)
+        {
+            validationError = ex.Message;
         }
         catch (Exception)
         {

@@ -9,6 +9,7 @@
 @inject PermissionService PermissionService
 @inject SalesOrderService SoService
 @inject LookupService LookupService
+@inject SettingService SettingService
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Logging.ILogger<SalesOrderEdit> Logger
@@ -117,7 +118,7 @@ else
                                 </div>
                                 @if (quotationLines != null && quotationLines.Any())
                                 {
-                                    <div class="table-card-luxury" style="margin-top:12px"><div class="table-responsive"><table class="table-luxury"><thead><tr><th class="th-center" style="width:40px"><input type="checkbox" checked="@quotationLines.All(l=>l.IsSelected)" @onchange="ToggleAllQuotationLines" /></th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th class="th-center">تم طلبه</th><th class="th-center">المتبقي</th><th>السعر</th><th class="th-center">خصم %</th><th class="th-center">ضريبة %</th></tr></thead><tbody>@foreach(var line in quotationLines){<tr class="@(!line.IsSelected?"row-dim":"")"><td class="td-center"><input type="checkbox" @bind="line.IsSelected" /></td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.QuotedQty.ToString("#,##0.##")</td><td class="td-center">@line.TotalOrderedQty.ToString("#,##0.##")</td><td class="td-center"><strong style="color:var(--gold-dark)">@line.RemainingToOrder.ToString("#,##0.##")</strong></td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("0.##")%</td><td class="td-center">@line.TaxRate.ToString("0.##")%</td></tr>}</tbody></table></div></div>
+                                    <div class="table-card-luxury" style="margin-top:12px"><div class="table-responsive"><table class="table-luxury"><thead><tr><th class="th-center" style="width:40px"><input type="checkbox" checked="@quotationLines.All(l=>l.IsSelected)" @onchange="ToggleAllQuotationLines" /></th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th class="th-center">تم طلبه</th><th class="th-center">المتبقي</th><th>السعر</th><th class="th-center">خصم %</th>@if(showTax){<th class="th-center">ضريبة %</th>}</tr></thead><tbody>@foreach(var line in quotationLines){<tr class="@(!line.IsSelected?"row-dim":"")"><td class="td-center"><input type="checkbox" @bind="line.IsSelected" /></td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.QuotedQty.ToString("#,##0.##")</td><td class="td-center">@line.TotalOrderedQty.ToString("#,##0.##")</td><td class="td-center"><strong style="color:var(--gold-dark)">@line.RemainingToOrder.ToString("#,##0.##")</strong></td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("0.##")%</td>@if(showTax){<td class="td-center">@line.TaxRate.ToString("0.##")%</td>}</tr>}</tbody></table></div></div>
                                 }
                             }
 
@@ -180,8 +181,8 @@ else
                                         <div class="msg-luxury msg-info" style="margin-bottom:12px">هذه معاينة فقط؛ عند إنشاء أمر البيع تُحمّل تلقائياً كل الأصناف المحددة من العرض. لا تُحفظ السطور فعلياً إلا مع إنشاء الأمر.</div>
                                     }
                                     <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury">
-                                        <thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th><th class="th-center">ضريبة %</th><th>الإجمالي المتوقع</th></tr></thead>
-                                        <tbody>@foreach (var line in quotationLines.Where(line => line.IsSelected)){<tr><td class="td-num">@line.LineNumber</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.QuotedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("0.##")</td><td class="td-center">@line.TaxRate.ToString("0.##")</td><td class="num-cell"><strong>@GetQuotationLineTotal(line).ToString("#,##0.00")</strong></td></tr>}</tbody>
+                                        <thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th>@if(showTax){<th class="th-center">ضريبة %</th>}<th>الإجمالي المتوقع</th></tr></thead>
+                                        <tbody>@foreach (var line in quotationLines.Where(line => line.IsSelected)){<tr><td class="td-num">@line.LineNumber</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.QuotedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("0.##")</td>@if(showTax){<td class="td-center">@line.TaxRate.ToString("0.##")</td>}<td class="num-cell"><strong>@GetQuotationLineTotal(line).ToString("#,##0.00")</strong></td></tr>}</tbody>
                                     </table></div></div>
                                     <button class="btn-luxury btn-ghost-luxury" style="margin-top:10px" @onclick="() => activeTab = 0">تعديل اختيار أصناف العرض</button>
                                 }
@@ -193,7 +194,7 @@ else
                             else if (!details.Any() && !showLineForm){<div class="empty-luxury small"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></div><h4>لا توجد أصناف</h4><p style="font-size:.8rem;color:#8B95A5;margin:6px 0 0">اضغط إضافة صنف للبدء</p></div>}
                             else
                             {
-                                <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th><th class="th-center">ضريبة %</th><th>الإجمالي</th>@if(!isNewMode){<th class="th-center">مسلم</th><th class="th-center">متبقي</th>}@if(!isReadOnly && !isApprovalMode){<th class="th-actions">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach(var line in details){n++;<tr><td class="td-num">@n</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.OrderedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("#,##0.##")</td><td class="td-center">@line.TaxRate.ToString("#,##0.##")</td><td class="num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if(!isNewMode){<td class="td-center">@line.DeliveredQty.ToString("#,##0.##")</td><td class="td-center"><strong class="@(line.RemainingQty>0?"bal-danger":"")">@line.RemainingQty.ToString("#,##0.##")</strong></td>}@if(!isReadOnly && !isApprovalMode){<td class="td-center"><div class="actions-wrap-luxury">@if(permissions.CanEdit){<button class="act-btn edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if(permissions.CanDelete){<button class="act-btn delete" @onclick="() => DeleteLine(line.SODetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="8" class="td-name">الإجمالي</td><td class="num-cell"><strong>@details.Sum(d=>d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if(!isNewMode){<td colspan="2"></td>}@if(!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
+                                <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th>@if(showTax){<th class="th-center">ضريبة %</th>}<th>الإجمالي</th>@if(!isNewMode){<th class="th-center">مسلم</th><th class="th-center">متبقي</th>}@if(!isReadOnly && !isApprovalMode){<th class="th-actions">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach(var line in details){n++;<tr><td class="td-num">@n</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.OrderedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("#,##0.##")</td>@if(showTax){<td class="td-center">@line.TaxRate.ToString("#,##0.##")</td>}<td class="num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if(!isNewMode){<td class="td-center">@line.DeliveredQty.ToString("#,##0.##")</td><td class="td-center"><strong class="@(line.RemainingQty>0?"bal-danger":"")">@line.RemainingQty.ToString("#,##0.##")</strong></td>}@if(!isReadOnly && !isApprovalMode){<td class="td-center"><div class="actions-wrap-luxury">@if(permissions.CanEdit){<button class="act-btn edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if(permissions.CanDelete){<button class="act-btn delete" @onclick="() => DeleteLine(line.SODetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@(showTax ? 8 : 7)" class="td-name">الإجمالي</td><td class="num-cell"><strong>@details.Sum(d=>d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if(!isNewMode){<td colspan="2"></td>}@if(!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
                             }
 
                             @if (showLineForm)
@@ -201,13 +202,13 @@ else
                                 <div class="line-form-luxury"><div class="lf-gold-line"></div><div class="line-form-head"><h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>@(isEditLine?"تعديل صنف":"إضافة صنف")</h4><button class="btn-close-x" @onclick="CloseLineForm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="M6 6l12 12"/></svg></button></div>
                                     <div class="form-grid cols-3">
                                         <div class="form-field"><label class="field-label required">الصنف</label><SearchableSelect Items="@saleItems" @bind-SelectedId="editLine.ItemID" OnSelected="OnItemSelected" Placeholder="ابحث بالاسم أو الكود..." IsDisabled="@isEditLine" /></div>
-                                        <div class="form-field"><label class="field-label required">الوحدة</label><div class="select-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg><select class="field-select" @bind="editLine.UnitID"><option value="0">-- اختر --</option>@if(units!=null){@foreach(var u in units){<option value="@u.Id">@u.Name</option>}}</select><svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+                                        <div class="form-field"><label class="field-label required">الوحدة</label><div class="select-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg><select class="field-select" @bind="editLine.UnitID" @bind:after="OnUnitChangedAsync"><option value="0">-- اختر --</option>@if(units!=null){@foreach(var u in units){<option value="@u.Id">@u.Name</option>}}</select><svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
                                         <div class="form-field"><label class="field-label required">الكمية</label><div class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg><input type="number" class="field-input" @bind="editLine.OrderedQty" @bind:after="RepriceEditLineAsync" step="0.01" /></div>@if(editLine.QuotationRemaining.HasValue){<span class="field-hint">المتبقي من عرض السعر: @editLine.QuotationRemaining.Value.ToString("#,##0.##")</span>}</div>
                                         <div class="form-field"><label class="field-label required">سعر الوحدة</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.UnitPrice" step="0.01" /><span class="field-suffix">ج.م</span></div>@if(!string.IsNullOrEmpty(priceSourceHint)){<span class="field-hint">@priceSourceHint</span>}</div>
                                         <div class="form-field"><label class="field-label">خصم %</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.DiscountPercent" step="0.01" /><span class="field-suffix">%</span></div></div>
-                                        <div class="form-field"><label class="field-label">ضريبة %</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.TaxRate" step="0.01" /><span class="field-suffix">%</span></div></div>
+                                        @if(showTax){<div class="form-field"><label class="field-label">ضريبة %</label><div class="input-with-suffix"><input type="number" class="field-input" @bind="editLine.TaxRate" step="0.01" /><span class="field-suffix">%</span></div></div>}
                                     </div>
-                                    <div class="line-calc-bar-luxury"><span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span><span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span><span class="grand">الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span></div>
+                                    <div class="line-calc-bar-luxury">@if(showTax){<span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span><span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span>}<span class="grand">الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span></div>
                                     @if(!string.IsNullOrEmpty(lineMsg)){<div class="msg-luxury @(lineMsgOk?"msg-success":"msg-error")" style="margin-top:10px">@lineMsg</div>}
                                     <div class="line-form-btns"><button class="btn-luxury btn-primary-luxury" @onclick="SaveLine" disabled="@isSavingLine"><span>@(isEditLine?"تحديث":"إضافة")</span></button><button class="btn-luxury btn-ghost-luxury" @onclick="CloseLineForm">إلغاء</button></div>
                                 </div>
@@ -230,7 +231,7 @@ else
                             }
                             @if (OrderId > 0 && details.Any())
                             {
-                                <div class="totals-bar-luxury"><div class="ml-gold-line"></div><div class="totals-grid"><div class="total-item"><span class="total-label">الإجمالي الفرعي</span><span class="total-value">@header.SubTotal.ToString("#,##0.00")</span></div>@if(header.DiscountAmount>0){<div class="total-item"><span class="total-label">الخصم</span><span class="total-value t-discount">- @header.DiscountAmount.ToString("#,##0.00")</span></div>}<div class="total-item"><span class="total-label">الضريبة</span><span class="total-value">@header.TaxAmount.ToString("#,##0.00")</span></div>@if(header.ShippingCost>0){<div class="total-item"><span class="total-label">الشحن</span><span class="total-value">@header.ShippingCost.ToString("#,##0.00")</span></div>}<div class="total-item total-grand-luxury"><span class="total-label">الإجمالي الكلي</span><span class="total-value">@header.TotalAmount.ToString("#,##0.00") @(header.CurrencySymbol ?? "ج.م")</span></div></div></div>
+                                <div class="totals-bar-luxury"><div class="ml-gold-line"></div><div class="totals-grid"><div class="total-item"><span class="total-label">الإجمالي الفرعي</span><span class="total-value">@header.SubTotal.ToString("#,##0.00")</span></div>@if(header.DiscountAmount>0){<div class="total-item"><span class="total-label">الخصم</span><span class="total-value t-discount">- @header.DiscountAmount.ToString("#,##0.00")</span></div>}@if(showTax){<div class="total-item"><span class="total-label">الضريبة</span><span class="total-value">@header.TaxAmount.ToString("#,##0.00")</span></div>}@if(header.ShippingCost>0){<div class="total-item"><span class="total-label">الشحن</span><span class="total-value">@header.ShippingCost.ToString("#,##0.00")</span></div>}<div class="total-item total-grand-luxury"><span class="total-label">الإجمالي الكلي</span><span class="total-value">@header.TotalAmount.ToString("#,##0.00") @(header.CurrencySymbol ?? "ج.م")</span></div></div></div>
                             }
                             else{<div class="empty-luxury small"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div><h4>لا توجد أصناف لحساب الإجمالي</h4></div>}
                         </div>
@@ -522,6 +523,10 @@ else
     private bool isEditLine = false;
     private SalesOrderDetailEditDto editLine = new();
     private decimal? lastAutoPrice;
+    private decimal lastAutoMinPrice;
+    private int previousCustomerId;
+    private TaxSettingsDto taxSettings = new();
+    private bool showTax => taxSettings.Enabled || header.TaxAmount > 0 || details.Any(d => d.TaxRate > 0) || (quotationLines?.Any(l => l.TaxRate > 0) ?? false);
     private string? priceSourceHint;
     private bool isSavingLine = false;
     private string lineMsg = ""; private bool lineMsgOk = true;
@@ -572,6 +577,7 @@ else
             permissions = PermissionService.GetModule("SCR_SO");
             invoicePermissions = PermissionService.GetModule("SCR_SINV");
             if (permissions == null || !permissions.CanView || (OrderId == 0 && !permissions.CanAdd)) return;
+            taxSettings = await SettingService.GetTaxSettingsAsync();
             await LoadLookups();
             if (OrderId > 0){await LoadOrderData();}
             else{
@@ -607,6 +613,7 @@ else
         }
 
         header = loaded;
+        previousCustomerId = header.CustomerID;
         details = await SoService.GetOrderDetailsAsync(OrderId);
         isSourceLocked = true;
         isQuotationLoaded = true;
@@ -717,6 +724,7 @@ else
             return;
         }
 
+        var oldCustomerId = previousCustomerId;
         header.CustomerID = item.Id;
         try
         {
@@ -735,8 +743,24 @@ else
                 PriceListName = full.PriceListName
             };
 
-            if (isNewMode && !priceListManuallySelected)
+            if (!priceListManuallySelected)
+            {
                 header.PriceListID = full.PriceListID;
+            }
+            else if (oldCustomerId > 0 && oldCustomerId != item.Id)
+            {
+                var refreshList = false;
+                try { refreshList = await JS.InvokeAsync<bool>("confirm", "تغيّر العميل وكانت قائمة الأسعار مختارة يدويًا. هل تريد تحديث قائمة الأسعار إلى قائمة العميل الجديد؟"); } catch { }
+                if (refreshList)
+                {
+                    header.PriceListID = full.PriceListID;
+                    priceListManuallySelected = false;
+                }
+                else
+                {
+                    await ShowToastAsync("تنبيه: بقيت قائمة الأسعار المختارة يدويًا كما هي ولم تُحدّث لقائمة العميل الجديد.", false);
+                }
+            }
             if (full.PaymentTermID.HasValue) header.PaymentTermID = full.PaymentTermID;
             if (full.CurrencyID.HasValue)
             {
@@ -748,7 +772,44 @@ else
         {
             await ShowToastAsync("خطأ في تحميل بيانات العميل: " + ex.Message, false);
         }
+        await OfferCustomerRepriceAsync(oldCustomerId, item.Id);
+        previousCustomerId = item.Id;
     }
+    private async Task OfferCustomerRepriceAsync(int oldCustomerId, int newCustomerId)
+    {
+        if (oldCustomerId <= 0 || oldCustomerId == newCustomerId || !details.Any() || isReadOnly) return;
+        var reprice = false;
+        try { reprice = await JS.InvokeAsync<bool>("confirm", "تغيّر العميل وتوجد سطور مسجلة بأسعار العميل السابق. هل تريد إعادة تسعير السطور من قائمة أسعار العميل الجديد؟"); } catch { }
+        if (!reprice)
+        {
+            await ShowToastAsync("تنبيه: بقيت أسعار السطور الحالية كما هي من العميل السابق ولم تُعد تسعيرها للعميل الجديد.", false);
+            return;
+        }
+        try
+        {
+            await SoService.UpdateOrderAsync(header, UserSession.UserID);
+            var missing = 0;
+            foreach (var line in details)
+            {
+                var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+                    line.ItemID, header.PriceListID, line.OrderedQty, line.UnitID, header.CurrencyID, header.OrderDate);
+                if (resolved == null) { missing++; continue; }
+                await SoService.UpdateDetailAsync(new SalesOrderDetailEditDto
+                {
+                    SODetailID = line.SODetailID, SalesOrderID = line.SalesOrderID, ItemID = line.ItemID,
+                    UnitID = line.UnitID, OrderedQty = line.OrderedQty, UnitPrice = resolved.UnitPrice,
+                    DiscountPercent = line.DiscountPercent, TaxRate = line.TaxRate, Notes = line.Notes
+                }, UserSession.UserID);
+            }
+            details = await SoService.GetOrderDetailsAsync(OrderId);
+            header = await SoService.GetOrderByIdAsync(OrderId) ?? header;
+            await ShowToastAsync(missing == 0
+                ? "أُعيد تسعير السطور من قائمة أسعار العميل الجديد."
+                : $"أُعيد تسعير السطور المتاحة، وبقي {missing} سطر بسعره الحالي لعدم وجود سعر له في قائمة العميل الجديد؛ راجعه يدويًا.", missing == 0);
+        }
+        catch (Exception ex) { await ShowToastAsync("تعذرت إعادة التسعير: " + ex.Message, false); }
+    }
+
     private async Task OnCurrencyChanged(){if(header.CurrencyID.HasValue&&header.CurrencyID.Value>0){header.ExchangeRate=await LookupService.GetExchangeRateAsync(header.CurrencyID.Value);StateHasChanged();}}
     private async Task OnItemSelected(SearchableItem? item)
     {
@@ -766,11 +827,13 @@ else
     // للصنف، وإلا يبقى السعر صفرًا للإدخال اليدوي — لا يُستخدم سعر التكلفة بديلًا أبدًا.
     private async Task ApplyAutoPriceAsync(decimal? defaultPrice)
     {
-        var listPrice = await LookupService.GetItemPriceFromListAsync(
-            editLine.ItemID, header.PriceListID, editLine.OrderedQty, header.OrderDate);
-        if (listPrice.HasValue)
+        var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+            editLine.ItemID, header.PriceListID, editLine.OrderedQty, editLine.UnitID,
+            header.CurrencyID, header.OrderDate);
+        lastAutoMinPrice = resolved?.MinSellingPrice ?? 0;
+        if (resolved != null)
         {
-            editLine.UnitPrice = listPrice.Value;
+            editLine.UnitPrice = resolved.UnitPrice;
             priceSourceHint = "السعر من قائمة الأسعار";
         }
         else if (defaultPrice.HasValue && defaultPrice.Value > 0)
@@ -792,15 +855,35 @@ else
         if (!lastAutoPrice.HasValue || editLine.UnitPrice != lastAutoPrice.Value || editLine.ItemID <= 0)
             return;
         if (!header.PriceListID.HasValue) return;
-        var listPrice = await LookupService.GetItemPriceFromListAsync(
-            editLine.ItemID, header.PriceListID, editLine.OrderedQty, header.OrderDate);
-        if (listPrice.HasValue && listPrice.Value != editLine.UnitPrice)
+        var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+            editLine.ItemID, header.PriceListID, editLine.OrderedQty, editLine.UnitID,
+            header.CurrencyID, header.OrderDate);
+        if (resolved != null)
         {
-            editLine.UnitPrice = listPrice.Value;
-            lastAutoPrice = listPrice.Value;
+            editLine.UnitPrice = resolved.UnitPrice;
+            lastAutoPrice = resolved.UnitPrice;
+            lastAutoMinPrice = resolved.MinSellingPrice;
             priceSourceHint = "السعر من قائمة الأسعار";
         }
     }
+    private async Task OnUnitChangedAsync()
+    {
+        if (editLine.ItemID <= 0) return;
+        if (lastAutoPrice.HasValue && editLine.UnitPrice == lastAutoPrice.Value)
+        {
+            await RepriceEditLineAsync();
+            if (editLine.UnitPrice == lastAutoPrice)
+                priceSourceHint = "لا يوجد سعر في قائمة الأسعار لهذه الوحدة؛ راجع السعر يدويًا قبل الحفظ";
+        }
+        else
+        {
+            lastAutoPrice = null;
+            lastAutoMinPrice = 0;
+            priceSourceHint = "تغيّرت الوحدة؛ راجع سعر الوحدة يدويًا قبل الحفظ";
+        }
+        StateHasChanged();
+    }
+
     private async Task SaveOrder()
     {
         if (pageLoadFailed)
@@ -816,6 +899,25 @@ else
         if (!canSaveOrder) { await ShowToastAsync("لا تملك صلاحية حفظ هذا الأمر", false); return; }
         if (header.OrderDate == default) { await ShowToastAsync("حدد تاريخ أمر البيع", false); activeTab = 0; return; }
         if (header.CustomerID <= 0) { await ShowToastAsync("اختر العميل", false); activeTab = 1; return; }
+        if (header.DiscountPercent > 0 && details.Any())
+        {
+            var belowMin = false;
+            foreach (var line in details)
+            {
+                var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+                    line.ItemID, header.PriceListID, line.OrderedQty, line.UnitID, header.CurrencyID, header.OrderDate);
+                if (resolved != null && resolved.MinSellingPrice > 0
+                    && line.UnitPrice * (1 - line.DiscountPercent / 100m) * (1 - header.DiscountPercent / 100m)
+                        + 0.0001m < resolved.MinSellingPrice)
+                    belowMin = true;
+            }
+            if (belowMin)
+            {
+                var proceed = false;
+                try { proceed = await JS.InvokeAsync<bool>("confirm", "الخصم العام يجعل صافي سعر أحد السطور أقل من أقل سعر بيع في قائمة الأسعار. هل تريد الحفظ رغم ذلك؟"); } catch { }
+                if (!proceed) { await ShowToastAsync("أُلغي الحفظ؛ راجع الخصم العام.", false); return; }
+            }
+        }
 
         var needsQuotationImport = header.OrderSource == 2 && (isNewMode || quotationImportFailed);
         var selectedQuotationIds = new List<int>();
@@ -1030,12 +1132,12 @@ else
         }
         catch (Exception ex) { rejectMsg = "تعذر رفض الأمر: " + ex.Message; }
     }
-    private void ShowAddLine(){isEditLine=false;editLine=new(){SalesOrderID=OrderId,TaxRate=14};lastAutoPrice=null;priceSourceHint=null;lineMsg="";showLineForm=true;}
-    private void ShowEditLine(SalesOrderDetailDto line){isEditLine=true;editLine=new(){SODetailID=line.SODetailID,SalesOrderID=line.SalesOrderID,ItemID=line.ItemID,ItemCode=line.ItemCode,ItemNameAr=line.ItemNameAr,UnitID=line.UnitID,UnitName=line.UnitName,OrderedQty=line.OrderedQty,UnitPrice=line.UnitPrice,DiscountPercent=line.DiscountPercent,TaxRate=line.TaxRate,ExpectedDate=line.ExpectedDate,Notes=line.Notes,QuotationDetailID=line.QuotationDetailID,QuotationQty=line.QuotationQty,QuotationRemaining=line.QuotationRemaining};lastAutoPrice=null;priceSourceHint=null;lineMsg="";showLineForm=true;}
+    private void ShowAddLine(){isEditLine=false;editLine=new(){SalesOrderID=OrderId,TaxRate=taxSettings.Enabled ? taxSettings.DefaultRate : 0};lastAutoPrice=null;lastAutoMinPrice=0;priceSourceHint=null;lineMsg="";showLineForm=true;}
+    private void ShowEditLine(SalesOrderDetailDto line){isEditLine=true;editLine=new(){SODetailID=line.SODetailID,SalesOrderID=line.SalesOrderID,ItemID=line.ItemID,ItemCode=line.ItemCode,ItemNameAr=line.ItemNameAr,UnitID=line.UnitID,UnitName=line.UnitName,OrderedQty=line.OrderedQty,UnitPrice=line.UnitPrice,DiscountPercent=line.DiscountPercent,TaxRate=line.TaxRate,ExpectedDate=line.ExpectedDate,Notes=line.Notes,QuotationDetailID=line.QuotationDetailID,QuotationQty=line.QuotationQty,QuotationRemaining=line.QuotationRemaining};lastAutoPrice=null;lastAutoMinPrice=0;priceSourceHint=null;lineMsg="";showLineForm=true;}
     private void CloseLineForm(){showLineForm=false;lineMsg="";}
     private async Task SaveLine()
     {
-        lineMsg="";if(editLine.ItemID==0){lineMsg="اختر الصنف";lineMsgOk=false;return;}if(editLine.UnitID==0){lineMsg="اختر الوحدة";lineMsgOk=false;return;}if(editLine.OrderedQty<=0){lineMsg="أدخل الكمية";lineMsgOk=false;return;}if(editLine.UnitPrice<0){lineMsg="السعر يجب أن يكون 0 أو أكبر";lineMsgOk=false;return;}
+        lineMsg="";if(editLine.ItemID==0){lineMsg="اختر الصنف";lineMsgOk=false;return;}if(editLine.UnitID==0){lineMsg="اختر الوحدة";lineMsgOk=false;return;}if(editLine.OrderedQty<=0){lineMsg="أدخل الكمية";lineMsgOk=false;return;}if(editLine.UnitPrice<=0){lineMsg="سعر الوحدة يجب أن يكون أكبر من صفر";lineMsgOk=false;return;}if(lastAutoMinPrice>0&&editLine.UnitPrice*(1-editLine.DiscountPercent/100m)+0.0001m<lastAutoMinPrice){lineMsg=$"صافي السعر أقل من أقل سعر بيع في قائمة الأسعار ({lastAutoMinPrice:#,##0.####})";lineMsgOk=false;return;}
         if(isNewMode&&OrderId==0){await SaveOrder();if(OrderId==0)return;editLine.SalesOrderID=OrderId;}
         isSavingLine=true;StateHasChanged();
         try{

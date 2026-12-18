@@ -162,7 +162,7 @@
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14;
+        public decimal TaxRate { get; set; }
 
         // محسوبة
         public decimal DiscountAmount => UnitPrice * Quantity * DiscountPercent / 100;
@@ -208,7 +208,7 @@
         // للإدخال
         public bool IsSelected { get; set; } = true;
         public decimal InvoiceUnitPrice { get; set; }
-        public decimal InvoiceTaxRate { get; set; } = 14;
+        public decimal InvoiceTaxRate { get; set; }
     }
 
     // ==========================================

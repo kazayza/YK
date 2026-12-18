@@ -33,19 +33,31 @@ namespace YKCoatings.Services
 
         // نسبة الضريبة الفعلية لسطر مُدخل يدويًا: صفر عند تعطيل الضريبة في
         // إعدادات النظام، والنسبة الافتراضية من الإعدادات عند إدخال صفر مع التفعيل.
-        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate)
+        private async Task<decimal> ResolveTaxRateAsync(decimal requestedRate, bool preserveExistingTax = false)
         {
+            if (preserveExistingTax) return Math.Clamp(requestedRate, 0m, 100m);
             var tax = await _settings.GetTaxSettingsAsync();
             if (!tax.Enabled) return 0;
-            return requestedRate <= 0 ? tax.DefaultRate : requestedRate;
+            // A new line receives DefaultRate in the UI; an explicit zero is an exempt line.
+            return Math.Clamp(requestedRate, 0m, 100m);
         }
 
         // نسبة ضريبة قادمة من مستند آخر: تبقى كما هي عند التفعيل، وتصبح صفرًا عند التعطيل.
         private async Task<decimal> ApplyTaxEnabledAsync(decimal rate)
         {
-            var tax = await _settings.GetTaxSettingsAsync();
-            return tax.Enabled ? rate : 0;
+            // Source-document tax is frozen and follows the source even if tax was later disabled.
+            return Math.Clamp(rate, 0m, 100m);
         }
+
+
+        private static async Task<bool> HasExistingInvoiceTaxAsync(
+            SqlConnection connection, int invoiceId, System.Data.IDbTransaction? transaction = null) =>
+            await connection.QueryFirstOrDefaultAsync<int>(@"
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM dbo.PurchaseInvoices WHERE InvoiceID=@ID AND ISNULL(TaxAmount,0) > 0
+    UNION ALL
+    SELECT 1 FROM dbo.PurchaseInvoiceDetails WHERE InvoiceID=@ID AND ISNULL(TaxRate,0) > 0
+) THEN 1 ELSE 0 END", new { ID = invoiceId }, transaction) == 1;
 
         private Task RequireInvoicePermissionAsync(int userId, Func<ModulePermissionDto, bool> predicate, string deniedMessage) =>
             _authorization.RequireUserPermissionAsync(userId, "SCR_PINV", predicate, deniedMessage);
@@ -447,7 +459,7 @@ namespace YKCoatings.Services
                     detail.Quantity,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate, await HasExistingInvoiceTaxAsync(connection, detail.InvoiceID, transaction)),
                     detail.BatchNumber,
                     detail.ExpiryDate,
                     detail.GRNDetailID,
@@ -532,7 +544,7 @@ namespace YKCoatings.Services
                     detail.Quantity,
                     detail.UnitPrice,
                     detail.DiscountPercent,
-                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate),
+                    TaxRate = await ResolveTaxRateAsync(detail.TaxRate, await HasExistingInvoiceTaxAsync(connection, invoiceInfo.InvoiceID, transaction)),
                     detail.BatchNumber,
                     detail.ExpiryDate,
                     detail.Notes
@@ -650,6 +662,14 @@ namespace YKCoatings.Services
                 foreach (var line in lines.Where(l => l.IsSelected))
                 {
                     maxLine++;
+                    var sourceTaxRate = line.InvoiceTaxRate;
+                    if (line.PODetailID.GetValueOrDefault() > 0)
+                    {
+                        var poRate = await connection.QueryFirstOrDefaultAsync<decimal?>(
+                            "SELECT ISNULL(TaxRate,0) FROM dbo.PurchaseOrderDetails WHERE PODetailID=@ID",
+                            new { ID = line.PODetailID.GetValueOrDefault() }, transaction);
+                        if (poRate.HasValue) sourceTaxRate = poRate.Value;
+                    }
                     await connection.ExecuteAsync(
                         @"INSERT INTO dbo.PurchaseInvoiceDetails
                           (InvoiceID, LineNumber, ItemID, UnitID, WarehouseID,
@@ -668,7 +688,7 @@ namespace YKCoatings.Services
                             line.WarehouseID,
                             Quantity = line.AcceptedQty ?? line.ReceivedQty,
                             UnitPrice = line.InvoiceUnitPrice > 0 ? line.InvoiceUnitPrice : line.UnitCost,
-                            TaxRate = await ApplyTaxEnabledAsync(line.InvoiceTaxRate),
+                            TaxRate = line.PODetailID.GetValueOrDefault() > 0 ? Math.Clamp(sourceTaxRate, 0m, 100m) : await ResolveTaxRateAsync(line.InvoiceTaxRate, await HasExistingInvoiceTaxAsync(connection, invoiceId, transaction)),
                             line.BatchNumber,
                             line.ExpiryDate,
                             line.GRNDetailID,

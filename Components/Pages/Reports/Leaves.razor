@@ -1,0 +1,46 @@
+@page "/reports/leaves"
+@inject ReportService ReportService
+
+<ReportShell Code="SCR_RPT_LEAVES" Title="الإجازات وأرصدتها"
+             Description="طلبات الإجازة بالفترة وأرصدة الإجازات المتبقية"
+             Load="ReportService.GetLeavesAsync">
+    <ExtraFilters Context="f">
+        <div class="select-wrap-luxury">
+            <select @bind="f.DepartmentId">
+                <option value="">كل الأقسام</option>
+                @foreach (var d in departments)
+                {
+                    <option value="@d.Id">@d.Name</option>
+                }
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+        <div class="select-wrap-luxury">
+            <select @bind="f.Status">
+                <option value="">كل الحالات</option>
+                <option value="1">مقدم</option>
+                <option value="2">معتمد مدير</option>
+                <option value="3">معتمد HR</option>
+                <option value="4">مرفوض</option>
+                <option value="5">ملغي</option>
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+        </div>
+    </ExtraFilters>
+</ReportShell>
+
+@code {
+    private List<LookupDto> departments = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            departments = await ReportService.GetReportDepartmentsAsync("SCR_RPT_LEAVES", "الإجازات وأرصدتها");
+        }
+        catch
+        {
+            departments = new();
+        }
+    }
+}

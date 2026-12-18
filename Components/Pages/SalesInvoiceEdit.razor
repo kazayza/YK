@@ -147,7 +147,7 @@ else
             @if (header.InvoiceSource > 0 || !isNewMode)
             {
                 <div class="doc-section-luxury"><div class="ml-gold-line"></div><div class="sec-head-luxury"><div class="sec-icon-luxury blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div><h3 class="sec-title-luxury">بيانات الفاتورة</h3>
-                    @if (taxEnabled){<label class="tax-toggle-luxury"><input type="checkbox" @bind="header.IsTaxable" disabled="@isReadOnly" /><span class="tax-slider"></span><span class="tax-label">@(header.IsTaxable ? $"مع ضريبة {header.TaxRate:#,##0}%" : "بدون ضريبة - معفاة")</span></label>}
+                    @if (showTax){<label class="tax-toggle-luxury"><input type="checkbox" @bind="header.IsTaxable" disabled="@isReadOnly" /><span class="tax-slider"></span><span class="tax-label">@(header.IsTaxable ? $"مع ضريبة {header.TaxRate:#,##0}%" : "بدون ضريبة - معفاة")</span></label>}
                 </div>
                     <div class="form-grid-luxury c4">
                         <div class="f-field-luxury"><label class="f-label-luxury">رقم الفاتورة</label><input type="text" class="f-input-luxury readonly" value="@(header.InvoiceNumber ?? "تلقائي")" disabled /></div>
@@ -185,7 +185,7 @@ else
                     @if (!details.Any() && !showLineForm){<div class="empty-lines-luxury"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div><p>لا توجد أصناف — أضف صنف للفاتورة@(taxEnabled ? (header.IsTaxable ? " مع ضريبة" : " بدون ضريبة") : "")</p></div>}
                     else
                     {
-                        <div class="tbl-card-luxury"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th>@if (header.SalesOrderID.GetValueOrDefault() > 0){<th class="tc">سطر الأمر</th>}<th>الوحدة</th><th class="tc">الكمية</th><th class="tl">السعر</th><th class="tc">خصم%</th>@if (taxEnabled){<th class="tc">ضريبة%</th>}<th class="tl">الإجمالي</th>@if (!isReadOnly && !isApprovalMode){<th class="tc">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach (var line in details){n++;<tr><td class="td-n">@n</td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td>@if (header.SalesOrderID.GetValueOrDefault() > 0){<td class="tc"><code class="code-tag-luxury">@(line.SalesOrderDetailID.HasValue ? $"#{line.SalesOrderDetailID.Value}" : "غير مرتبط")</code></td>}<td class="td-muted">@line.UnitName</td><td class="tc">@line.Quantity.ToString("#,##0.##")</td><td class="tl num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="tc">@line.DiscountPercent.ToString("#,##0.##")</td>@if (taxEnabled){<td class="tc">@(header.IsTaxable ? line.TaxRate.ToString("#,##0.##") : "—")</td>}<td class="tl num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td class="tc"><div class="line-actions-luxury">@if (permissions.CanDelete){<button class="act-btn-luxury del" @onclick="() => DeleteLine(line.InvoiceDetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@((header.SalesOrderID.GetValueOrDefault() > 0 ? 9 : 8) - (taxEnabled ? 0 : 1))" class="tl"><strong>الإجمالي@(taxEnabled ? (header.IsTaxable ? " شامل الضريبة" : " بدون ضريبة") : "")</strong></td><td class="tl num-cell"><strong>@details.Sum(d => d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
+                        <div class="tbl-card-luxury"><div class="table-responsive"><table class="tbl-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th>@if (header.SalesOrderID.GetValueOrDefault() > 0){<th class="tc">سطر الأمر</th>}<th>الوحدة</th><th class="tc">الكمية</th><th class="tl">السعر</th><th class="tc">خصم%</th>@if (showTax){<th class="tc">ضريبة%</th>}<th class="tl">الإجمالي</th>@if (!isReadOnly && !isApprovalMode){<th class="tc">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach (var line in details){n++;<tr><td class="td-n">@n</td><td><code class="code-tag-luxury">@line.ItemCode</code></td><td class="td-bold">@line.ItemNameAr</td>@if (header.SalesOrderID.GetValueOrDefault() > 0){<td class="tc"><code class="code-tag-luxury">@(line.SalesOrderDetailID.HasValue ? $"#{line.SalesOrderDetailID.Value}" : "غير مرتبط")</code></td>}<td class="td-muted">@line.UnitName</td><td class="tc">@line.Quantity.ToString("#,##0.##")</td><td class="tl num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="tc">@line.DiscountPercent.ToString("#,##0.##")</td>@if (showTax){<td class="tc">@(header.IsTaxable ? line.TaxRate.ToString("#,##0.##") : "—")</td>}<td class="tl num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td class="tc"><div class="line-actions-luxury">@if (permissions.CanDelete){<button class="act-btn-luxury del" @onclick="() => DeleteLine(line.InvoiceDetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@((header.SalesOrderID.GetValueOrDefault() > 0 ? 9 : 8) - (showTax ? 0 : 1))" class="tl"><strong>الإجمالي@(showTax ? (header.IsTaxable ? " شامل الضريبة" : " بدون ضريبة") : "")</strong></td><td class="tl num-cell"><strong>@details.Sum(d => d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if (!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
                     }
 
                     @if (showLineForm)
@@ -210,7 +210,7 @@ else
                                 else
                                 {
                                     <div class="f-field-luxury"><label class="f-label-luxury required">الصنف</label><SearchableSelect Items="@saleItems" @bind-SelectedId="editLine.ItemID" OnSelected="OnItemSelected" Placeholder="ابحث..." /></div>
-                                    <div class="f-field-luxury"><label class="f-label-luxury required">الوحدة</label><select class="f-input-luxury" @bind="editLine.UnitID"><option value="0">-- اختر --</option>@if (units != null){@foreach (var u in units){<option value="@u.Id">@u.Name</option>}}</select></div>
+                                    <div class="f-field-luxury"><label class="f-label-luxury required">الوحدة</label><select class="f-input-luxury" @bind="editLine.UnitID" @bind:after="OnUnitChangedAsync"><option value="0">-- اختر --</option>@if (units != null){@foreach (var u in units){<option value="@u.Id">@u.Name</option>}}</select></div>
                                 }
                                 <div class="f-field-luxury"><label class="f-label-luxury">المخزن</label><select class="f-input-luxury" @bind="editLine.WarehouseID"><option value="">--</option>@if (warehouses != null){@foreach (var w in warehouses){<option value="@w.Id">@w.Name</option>}}</select></div>
                                 <div class="f-field-luxury"><label class="f-label-luxury required">الكمية</label><input type="number" class="f-input-luxury" @bind="editLine.Quantity" @bind:after="RepriceEditLineAsync" step="0.0001" min="0" /></div>
@@ -224,12 +224,12 @@ else
                                     <div class="f-field-luxury"><label class="f-label-luxury required">سعر الوحدة</label><input type="number" class="f-input-luxury" @bind="editLine.UnitPrice" step="0.01" />@if (!string.IsNullOrEmpty(priceSourceHint)){<small class="field-hint-luxury">@priceSourceHint</small>}</div>
                                     <div class="f-field-luxury"><label class="f-label-luxury">خصم %</label><input type="number" class="f-input-luxury" @bind="editLine.DiscountPercent" step="0.01" /></div>
                                 }
-                                @if (header.IsTaxable)
+                                @if (showTax)
                                 {
                                     <div class="f-field-luxury"><label class="f-label-luxury">ضريبة %</label><input type="number" class="f-input-luxury" @bind="editLine.TaxRate" step="0.01" /></div>
                                 }
                             </div>
-                            <div class="line-calc-bar-luxury">@if (taxEnabled){<span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span>}@if(header.IsTaxable){<span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span>}<span>الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span>@if (taxEnabled){<span class="tax-badge-luxury @(header.IsTaxable?"yes":"no")">@(header.IsTaxable ? "مع ضريبة" : "معفاة")</span>}</div>
+                            <div class="line-calc-bar-luxury">@if (showTax){<span>قبل الضريبة: <strong>@editLine.LineTotal.ToString("#,##0.00")</strong></span>}@if(header.IsTaxable){<span>الضريبة: <strong>@editLine.TaxAmount.ToString("#,##0.00")</strong></span>}<span>الإجمالي: <strong>@editLine.LineTotalWithTax.ToString("#,##0.00")</strong></span>@if (showTax){<span class="tax-badge-luxury @(header.IsTaxable?"yes":"no")">@(header.IsTaxable ? "مع ضريبة" : "معفاة")</span>}</div>
                             @if (!string.IsNullOrEmpty(lineMsg)){<div class="form-msg-luxury @(lineMsgOk?"ok":"err")">@lineMsg</div>}
                             <div class="line-form-btns-luxury"><button class="btn-luxury btn-primary-luxury" @onclick="SaveLine" disabled="@isSavingLine">@if(isSavingLine){<div class="btn-spinner-sm"></div>}إضافة</button><button class="btn-luxury btn-ghost-luxury" @onclick="CloseLineForm">إلغاء</button></div>
                         </div>
@@ -246,7 +246,7 @@ else
 
             @if (InvoiceId > 0 && details.Any())
             {
-                <div class="totals-bar-luxury"><div class="ml-gold-line"></div><div class="total-item-luxury"><span class="total-label-luxury">الإجمالي الفرعي</span><span class="total-value-luxury">@header.SubTotal.ToString("#,##0.00")</span></div>@if (header.DiscountAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">الخصم</span><span class="total-value-luxury t-discount-luxury">- @header.DiscountAmount.ToString("#,##0.00")</span></div>}@if (taxEnabled){<div class="total-item-luxury"><span class="total-label-luxury">@(header.IsTaxable ? $"الضريبة {header.TaxRate:#,##0}%" : "الضريبة")</span><span class="total-value-luxury">@(header.IsTaxable ? header.TaxAmount.ToString("#,##0.00") : "معفاة")</span></div>}<div class="total-item-luxury total-grand-luxury"><span class="total-label-luxury">الإجمالي@(taxEnabled ? (header.IsTaxable ? " شامل" : " بدون ضريبة") : "")</span><span class="total-value-luxury">@header.TotalAmount.ToString("#,##0.00") @(header.CurrencySymbol ?? "ج.م")</span></div>@if (header.PaidAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المدفوع</span><span class="total-value-luxury">@header.PaidAmount.ToString("#,##0.00")</span></div>}@if (header.RemainingAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المتبقي</span><span class="total-value-luxury" style="color:#dc2626">@header.RemainingAmount.ToString("#,##0.00")</span></div>}</div>
+                <div class="totals-bar-luxury"><div class="ml-gold-line"></div><div class="total-item-luxury"><span class="total-label-luxury">الإجمالي الفرعي</span><span class="total-value-luxury">@header.SubTotal.ToString("#,##0.00")</span></div>@if (header.DiscountAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">الخصم</span><span class="total-value-luxury t-discount-luxury">- @header.DiscountAmount.ToString("#,##0.00")</span></div>}@if (showTax){<div class="total-item-luxury"><span class="total-label-luxury">@(header.IsTaxable ? $"الضريبة {header.TaxRate:#,##0}%" : "الضريبة")</span><span class="total-value-luxury">@(header.IsTaxable ? header.TaxAmount.ToString("#,##0.00") : "معفاة")</span></div>}<div class="total-item-luxury total-grand-luxury"><span class="total-label-luxury">الإجمالي@(showTax ? (header.IsTaxable ? " شامل" : " بدون ضريبة") : "")</span><span class="total-value-luxury">@header.TotalAmount.ToString("#,##0.00") @(header.CurrencySymbol ?? "ج.م")</span></div>@if (header.PaidAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المدفوع</span><span class="total-value-luxury">@header.PaidAmount.ToString("#,##0.00")</span></div>}@if (header.RemainingAmount > 0){<div class="total-item-luxury"><span class="total-label-luxury">المتبقي</span><span class="total-value-luxury" style="color:#dc2626">@header.RemainingAmount.ToString("#,##0.00")</span></div>}</div>
             }
 
             @if (!isViewMode && !isApprovalMode)
@@ -405,7 +405,7 @@ else
 @code {
     [Parameter] public int InvoiceId { get; set; }
 
-    private SalesInvoiceHeaderDto header = new() { InvoiceDate = DateTime.Today, ExchangeRate = 1, IsTaxable = true, TaxRate = 14, InvoiceSource = 3 };
+    private SalesInvoiceHeaderDto header = new() { InvoiceDate = DateTime.Today, ExchangeRate = 1, IsTaxable = false, TaxRate = 0, InvoiceSource = 3 };
     private List<SalesInvoiceDetailDto> details = new();
     private ModulePermissionDto? permissions;
 
@@ -426,12 +426,15 @@ else
     private string toast = ""; private bool toastOk = true;
 
     private bool showLineForm = false;
-    private SalesInvoiceDetailEditDto editLine = new() { IsTaxable = true, TaxRate = 14 };
+    private SalesInvoiceDetailEditDto editLine = new();
     private TaxSettingsDto taxSettings = new();
     private bool taxEnabled => taxSettings.Enabled;
+    private bool showTax => taxEnabled || header.IsTaxable || header.TaxAmount > 0 || details.Any(d => d.TaxRate > 0 || d.TaxAmount > 0);
     private int? customerPriceListId;
     private int priceListCustomerId;
     private decimal? lastAutoPrice;
+    private decimal lastAutoMinPrice;
+    private int previousCustomerId;
     private string? priceSourceHint;
     private bool isSavingLine = false;
     private string lineMsg = ""; private bool lineMsgOk = true;
@@ -470,7 +473,7 @@ else
             if (permissions == null || !permissions.CanView) return;
             taxSettings = await SettingService.GetTaxSettingsAsync();
             if (!taxEnabled) { header.IsTaxable = false; header.TaxRate = 0; }
-            else if (isNewMode) { header.TaxRate = taxSettings.DefaultRate; }
+            else if (isNewMode) { header.IsTaxable = true; header.TaxRate = taxSettings.DefaultRate; }
             await LoadLookups();
             if (InvoiceId > 0) await LoadInvoiceData();
             else
@@ -528,7 +531,7 @@ else
         if (loaded != null)
         {
             header = loaded;
-            if (!taxEnabled) { header.IsTaxable = false; header.TaxRate = 0; }
+            previousCustomerId = header.CustomerID;
             details = await InvService.GetInvoiceDetailsAsync(InvoiceId, UserSession.UserID);
             isSourceLocked = true;
             if (header.InvoiceStatus == 1 && canEditDraft && header.SalesOrderID.GetValueOrDefault() > 0)
@@ -632,7 +635,7 @@ else
                 line.InvoiceQty = 0;
                 line.IsSelected = false;
                 line.InvoiceUnitPrice = line.UnitPrice;
-                line.InvoiceTaxRate = header.IsTaxable ? header.TaxRate : 0;
+                line.InvoiceTaxRate = line.TaxRate;
             }
         }
         catch (Exception ex)
@@ -679,13 +682,14 @@ else
         editLine.Quantity = 0;
         editLine.UnitPrice = orderLine.UnitPrice;
         editLine.DiscountPercent = orderLine.DiscountPercent;
-        editLine.IsTaxable = header.IsTaxable;
-        editLine.TaxRate = header.TaxRate;
+        editLine.IsTaxable = orderLine.TaxRate > 0;
+        editLine.TaxRate = orderLine.TaxRate;
     }
 
     private async Task OnCustomerSelected(SearchableItem? item)
     {
         if (item == null) return;
+        var oldCustomerId = previousCustomerId;
         try
         {
             var info = await LookupService.GetCustomerQuickInfoAsync(item.Id);
@@ -705,6 +709,51 @@ else
             toast = "تعذر تحميل العملة أو شروط الدفع تلقائيًا؛ راجع بيانات الفاتورة قبل الحفظ.";
             toastOk = false;
         }
+
+        if (oldCustomerId > 0 && oldCustomerId != item.Id && details.Any()
+            && header.SalesOrderID.GetValueOrDefault() <= 0 && !isReadOnly)
+        {
+            var reprice = false;
+            try
+            {
+                reprice = await JS.InvokeAsync<bool>("confirm",
+                    "تغيّر العميل وتوجد سطور مسجلة بأسعار العميل السابق. هل تريد إعادة تسعير السطور من قائمة أسعار العميل الجديد؟");
+            }
+            catch { reprice = false; }
+            if (reprice)
+            {
+                try
+                {
+                    await InvService.UpdateInvoiceAsync(header, UserSession.UserID);
+                    var missing = 0;
+                    foreach (var line in details.Where(d => d.SalesOrderDetailID.GetValueOrDefault() <= 0))
+                    {
+                        var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+                            line.ItemID, customerPriceListId, line.Quantity, line.UnitID,
+                            header.CurrencyID, header.InvoiceDate);
+                        if (resolved == null) { missing++; continue; }
+                        await InvService.UpdateDetailPriceAsync(line.InvoiceDetailID, resolved.UnitPrice, UserSession.UserID);
+                    }
+                    details = await InvService.GetInvoiceDetailsAsync(InvoiceId, UserSession.UserID);
+                    header = await InvService.GetInvoiceByIdAsync(InvoiceId, UserSession.UserID) ?? header;
+                    toast = missing == 0
+                        ? "أُعيد تسعير السطور من قائمة أسعار العميل الجديد."
+                        : $"أُعيد تسعير السطور المتاحة، وبقي {missing} سطر بسعره الحالي لعدم وجود سعر له في قائمة العميل الجديد؛ راجعه يدويًا.";
+                    toastOk = missing == 0;
+                }
+                catch (Exception ex)
+                {
+                    toast = "تعذرت إعادة التسعير: " + ex.Message;
+                    toastOk = false;
+                }
+            }
+            else
+            {
+                toast = "تنبيه: بقيت أسعار السطور الحالية كما هي من العميل السابق ولم تُعد تسعيرها للعميل الجديد.";
+                toastOk = false;
+            }
+        }
+        previousCustomerId = item.Id;
         StateHasChanged();
     }
 
@@ -746,11 +795,13 @@ else
     private async Task ApplyAutoPriceAsync(decimal? defaultPrice)
     {
         var priceListId = await ResolveCustomerPriceListIdAsync();
-        var listPrice = await LookupService.GetItemPriceFromListAsync(
-            editLine.ItemID, priceListId, editLine.Quantity, header.InvoiceDate);
-        if (listPrice.HasValue)
+        var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+            editLine.ItemID, priceListId, editLine.Quantity, editLine.UnitID,
+            header.CurrencyID, header.InvoiceDate);
+        lastAutoMinPrice = resolved?.MinSellingPrice ?? 0;
+        if (resolved != null)
         {
-            editLine.UnitPrice = listPrice.Value;
+            editLine.UnitPrice = resolved.UnitPrice;
             priceSourceHint = "السعر من قائمة أسعار العميل";
         }
         else if (defaultPrice.HasValue && defaultPrice.Value > 0)
@@ -774,14 +825,35 @@ else
             return;
         var priceListId = await ResolveCustomerPriceListIdAsync();
         if (!priceListId.HasValue) return;
-        var listPrice = await LookupService.GetItemPriceFromListAsync(
-            editLine.ItemID, priceListId, editLine.Quantity, header.InvoiceDate);
-        if (listPrice.HasValue && listPrice.Value != editLine.UnitPrice)
+        var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+            editLine.ItemID, priceListId, editLine.Quantity, editLine.UnitID,
+            header.CurrencyID, header.InvoiceDate);
+        if (resolved != null)
         {
-            editLine.UnitPrice = listPrice.Value;
-            lastAutoPrice = listPrice.Value;
+            editLine.UnitPrice = resolved.UnitPrice;
+            lastAutoPrice = resolved.UnitPrice;
+            lastAutoMinPrice = resolved.MinSellingPrice;
             priceSourceHint = "السعر من قائمة أسعار العميل";
         }
+    }
+
+    private async Task OnUnitChangedAsync()
+    {
+        if (editLine.ItemID <= 0 || editLine.SalesOrderDetailID.HasValue) return;
+        if (lastAutoPrice.HasValue && editLine.UnitPrice == lastAutoPrice.Value)
+        {
+            lastAutoPrice = editLine.UnitPrice;
+            await RepriceEditLineAsync();
+            if (editLine.UnitPrice == lastAutoPrice)
+                priceSourceHint = "لا يوجد سعر في قائمة العميل لهذه الوحدة؛ راجع السعر يدويًا قبل الحفظ";
+        }
+        else
+        {
+            lastAutoPrice = null;
+            lastAutoMinPrice = 0;
+            priceSourceHint = "تغيّرت الوحدة؛ راجع سعر الوحدة يدويًا قبل الحفظ";
+        }
+        StateHasChanged();
     }
 
     private async Task SaveInvoice()
@@ -816,6 +888,26 @@ else
         }
 
         if (header.CustomerID <= 0) { toast = "اختر العميل"; toastOk = false; StateHasChanged(); return; }
+        if (header.DiscountPercent > 0 && details.Any())
+        {
+            var priceListId = await ResolveCustomerPriceListIdAsync();
+            var belowMin = false;
+            foreach (var line in details)
+            {
+                var resolved = await LookupService.GetItemPriceFromListDetailedAsync(
+                    line.ItemID, priceListId, line.Quantity, line.UnitID, header.CurrencyID, header.InvoiceDate);
+                if (resolved != null && resolved.MinSellingPrice > 0
+                    && line.UnitPrice * (1 - line.DiscountPercent / 100m) * (1 - header.DiscountPercent / 100m)
+                        + 0.0001m < resolved.MinSellingPrice)
+                    belowMin = true;
+            }
+            if (belowMin)
+            {
+                var proceed = false;
+                try { proceed = await JS.InvokeAsync<bool>("confirm", "الخصم العام يجعل صافي سعر أحد السطور أقل من أقل سعر بيع في قائمة الأسعار. هل تريد الحفظ رغم ذلك؟"); } catch { }
+                if (!proceed) { toast = "أُلغي الحفظ؛ راجع الخصم العام."; toastOk = false; StateHasChanged(); return; }
+            }
+        }
         isSaving = true; StateHasChanged();
         try
         {
@@ -893,6 +985,7 @@ else
     {
         editLine = new() { InvoiceID = InvoiceId, IsTaxable = header.IsTaxable, TaxRate = header.TaxRate };
         lastAutoPrice = null;
+        lastAutoMinPrice = 0;
         priceSourceHint = null;
         selectedOrderInvoiceLineId = 0;
         lineMsg = "";
@@ -906,6 +999,10 @@ else
         if (editLine.ItemID == 0) { lineMsg = "اختر الصنف"; lineMsgOk = false; return; }
         if (editLine.UnitID == 0) { lineMsg = "اختر الوحدة"; lineMsgOk = false; return; }
         if (editLine.Quantity <= 0) { lineMsg = "أدخل الكمية"; lineMsgOk = false; return; }
+        if (editLine.UnitPrice <= 0) { lineMsg = "سعر الوحدة يجب أن يكون أكبر من صفر"; lineMsgOk = false; return; }
+        if (lastAutoMinPrice > 0
+            && editLine.UnitPrice * (1 - editLine.DiscountPercent / 100m) + 0.0001m < lastAutoMinPrice)
+        { lineMsg = $"صافي السعر أقل من أقل سعر بيع في قائمة الأسعار ({lastAutoMinPrice:#,##0.####})"; lineMsgOk = false; return; }
         if (isNewMode && InvoiceId == 0) { await SaveInvoice(); if (InvoiceId == 0) return; editLine.InvoiceID = InvoiceId; }
         isSavingLine = true; StateHasChanged();
         try

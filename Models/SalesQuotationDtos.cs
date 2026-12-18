@@ -76,7 +76,7 @@ namespace YKCoatings.Models
         public decimal Quantity { get; set; } = 1m;
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
-        public decimal TaxRate { get; set; } = 14m;
+        public decimal TaxRate { get; set; }
         public string? Notes { get; set; }
 
         public decimal DiscountAmount => RoundMoney(Quantity * UnitPrice * DiscountPercent / 100m);

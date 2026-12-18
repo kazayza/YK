@@ -1,0 +1,80 @@
+@using YKCoatings.Models
+@using YKCoatings.Helpers
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject IJSRuntime JS
+@inject ILogger<ReportExportButtons> Logger
+
+@* أزرار طباعة وExcel موحدة للشاشات القائمة التي انضمت لمركز التقارير. *@
+
+@if (permissions?.CanPrint == true)
+{
+    <button class="btn-luxury btn-ghost-luxury" @onclick="PrintAsync" disabled="@busy">طباعة</button>
+}
+@if (permissions?.CanExport == true)
+{
+    <button class="btn-luxury btn-export-luxury" @onclick="ExportAsync" disabled="@busy">Excel</button>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Code { get; set; } = "";
+    [Parameter, EditorRequired] public Func<Task<ReportTable>> LoadTable { get; set; } = default!;
+
+    private ModulePermissionDto? permissions;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSession.IsLoggedIn) return;
+        try
+        {
+            if (!PermissionService.IsLoaded)
+                await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+            permissions = PermissionService.GetModule(Code);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load export permissions for {Code}.", Code);
+            permissions = null;
+        }
+    }
+
+    private string UserDisplayName =>
+        !string.IsNullOrWhiteSpace(UserSession.FullName) ? UserSession.FullName : UserSession.Username;
+
+    private async Task PrintAsync()
+    {
+        if (busy || permissions?.CanPrint != true) return;
+        busy = true;
+        try
+        {
+            var table = await LoadTable();
+            await JS.InvokeVoidAsync("printHtml", ReportPrintHtmlBuilder.Build(table, UserDisplayName));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Print failed for {Code}.", Code);
+        }
+        finally { busy = false; }
+    }
+
+    private async Task ExportAsync()
+    {
+        if (busy || permissions?.CanExport != true) return;
+        busy = true;
+        try
+        {
+            var table = await LoadTable();
+            var bytes = ReportExcelBuilder.Build(table, UserDisplayName);
+            await JS.InvokeVoidAsync("downloadFile",
+                $"{Code}_{DateTime.Now:yyyyMMdd}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                Convert.ToBase64String(bytes));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Excel export failed for {Code}.", Code);
+        }
+        finally { busy = false; }
+    }
+}

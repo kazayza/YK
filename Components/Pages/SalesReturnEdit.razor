@@ -112,7 +112,7 @@ else
             @if (invoiceContext != null && invoiceLines.Count > 0)
             {
                 <section class="panel lines-panel">
-                    <div class="panel-title lines-heading"><span class="section-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m3 7 9-4 9 4-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg></span><div><h2>الأصناف والكميات</h2><p>حدد الصنف وأدخل الكمية الفعلية المستلمة. الأسعار@(taxEnabled ? " والضريبة" : "") مأخوذة من الفاتورة ولا يمكن تحريرها.</p></div><span class="selected-count">@SelectedLineCount سطر مختار</span></div>
+                    <div class="panel-title lines-heading"><span class="section-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m3 7 9-4 9 4-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg></span><div><h2>الأصناف والكميات</h2><p>حدد الصنف وأدخل الكمية الفعلية المستلمة. الأسعار@(showTax ? " والضريبة" : "") مأخوذة من الفاتورة ولا يمكن تحريرها.</p></div><span class="selected-count">@SelectedLineCount سطر مختار</span></div>
                     <div class="table-scroll">
                         <table class="line-table">
                             <thead><tr><th class="center">اختيار</th><th>الصنف</th><th>الوحدة</th><th class="num">كمية الفاتورة</th><th class="num">مرتجع/محجوز سابقاً</th><th class="num">المتاح</th><th class="num">سعر المرتجع</th><th class="center">الكمية المرتجعة</th><th>حالة الصنف</th><th>سبب السطر</th></tr></thead>
@@ -155,14 +155,14 @@ else
             @if (invoiceContext != null && invoiceLines.Count > 0)
             {
                 <section class="totals-panel">
-                    @if (taxEnabled){<div class="total-item"><small>قبل الضريبة</small><strong>@previewSubtotal.ToString("#,##0.00")</strong></div>
+                    @if (showTax){<div class="total-item"><small>قبل الضريبة</small><strong>@previewSubtotal.ToString("#,##0.00")</strong></div>
                     <div class="total-item"><small>الضريبة</small><strong>@previewTax.ToString("#,##0.00")</strong></div>}
                     <div class="total-item grand"><small>إجمالي الإشعار الدائن</small><strong>@previewTotal.ToString("#,##0.00") ج.م</strong></div>
                 </section>
             }
             else if (ReturnId > 0 && details.Count > 0)
             {
-                <section class="totals-panel">@if (taxEnabled){<div class="total-item"><small>قبل الضريبة</small><strong>@header.SubTotal.ToString("#,##0.00")</strong></div><div class="total-item"><small>الضريبة</small><strong>@header.TaxAmount.ToString("#,##0.00")</strong></div>}<div class="total-item grand"><small>إجمالي الإشعار الدائن</small><strong>@header.TotalAmount.ToString("#,##0.00") ج.م</strong></div></section>
+                <section class="totals-panel">@if (showTax){<div class="total-item"><small>قبل الضريبة</small><strong>@header.SubTotal.ToString("#,##0.00")</strong></div><div class="total-item"><small>الضريبة</small><strong>@header.TaxAmount.ToString("#,##0.00")</strong></div>}<div class="total-item grand"><small>إجمالي الإشعار الدائن</small><strong>@header.TotalAmount.ToString("#,##0.00") ج.م</strong></div></section>
             }
 
             @if (!isViewMode && !isApprovalMode && canEditCurrent)
@@ -356,6 +356,7 @@ else
     private SalesReturnHeaderDto header = new() { ReturnDate = DateTime.Today, ReturnType = 1, ReturnStatus = 1 };
     private TaxSettingsDto taxSettings = new();
     private bool taxEnabled => taxSettings.Enabled;
+    private bool showTax => taxEnabled || header.TaxAmount > 0 || previewTax > 0;
     private ModulePermissionDto? permissions;
     private List<LookupDto>? warehouses;
     private List<SearchableItem> eligibleInvoices = new();

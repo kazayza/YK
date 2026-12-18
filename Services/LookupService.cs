@@ -37,7 +37,9 @@ namespace YKCoatings.Services
             await RequireLookupPermissionAsync(
                 "ليس لديك صلاحية استخدام بيانات الاختيار المطلوبة لهذه العملية.",
                 ViewOnly("SCR_COUNT"),
-                AddOrEdit("SCR_ITEMS"));
+                AddOrEdit("SCR_ITEMS"),
+                ViewOnly("SCR_RPT_PUR_ITEM"),
+                ViewOnly("SCR_RPT_SALES_ITEM"));
 
             using var connection = CreateConnection();
             var sql = @"SELECT c.CategoryID AS Id, c.CategoryNameAr AS Name,
@@ -431,68 +433,29 @@ namespace YKCoatings.Services
             return await connection.QueryFirstOrDefaultAsync<CustomerQuickInfoDto>(sql, new { ID = customerId });
         }
 
-        // سعر الصنف من قائمة أسعار محددة: يختار السطر النشط الساري في التاريخ
-        // والواقع في شريحة الكمية، ويفضل الشريحة الأضيق عند التعدد.
-        // يُطبق خصم سطر القائمة، ولا ينزل السعر عن أقل سعر بيع إن وُجد.
+        // سعر الصنف من قائمة أسعار محددة، مع مطابقة الوحدة والعملة.
         // يعيد null عند عدم وجود سعر مطابق ليتولى المستدعي البديل.
-        public async Task<decimal?> GetItemPriceFromListAsync(int itemId, int? priceListId, decimal quantity, DateTime? date = null)
+        public async Task<PriceListPriceResultDto?> GetItemPriceFromListDetailedAsync(
+            int itemId, int? priceListId, decimal quantity, int unitId,
+            int? currencyId, DateTime? date = null)
         {
-            if (itemId <= 0 || !priceListId.HasValue || priceListId.Value <= 0)
+            if (itemId <= 0 || priceListId.GetValueOrDefault() <= 0 || unitId <= 0)
                 return null;
-
             await RequireLookupPermissionAsync(
                 "ليس لديك صلاحية استخدام بيانات الاختيار المطلوبة لهذه العملية.",
-                ViewOnly("SCR_SO"),
-                ViewOnly("SCR_QUOT"),
-                ViewOnly("SCR_SINV"));
-
-            var effectiveQty = quantity > 0 ? quantity : 1m;
-            var effectiveDate = (date ?? DateTime.Today).Date;
-
+                ViewOnly("SCR_SO"), ViewOnly("SCR_QUOT"), ViewOnly("SCR_SINV"));
             using var connection = CreateConnection();
-            var sql = @"SELECT TOP (1)
-                               d.UnitPrice,
-                               ISNULL(d.DiscountPercent, 0) AS DiscountPercent,
-                               ISNULL(d.MinSellingPrice, 0) AS MinSellingPrice
-                        FROM dbo.PriceListDetails d
-                        INNER JOIN dbo.PriceLists pl
-                            ON pl.PriceListID = d.PriceListID AND ISNULL(pl.IsActive, 0) <> 0
-                        WHERE d.PriceListID = @PriceListID
-                          AND d.ItemID = @ItemID
-                          AND ISNULL(d.IsActive, 0) <> 0
-                          AND d.UnitPrice > 0
-                          AND (d.StartDate IS NULL OR d.StartDate <= @Date)
-                          AND (d.EndDate IS NULL OR d.EndDate >= @Date)
-                          AND (d.MinQty IS NULL OR d.MinQty <= @Qty)
-                          AND (d.MaxQty IS NULL OR d.MaxQty >= @Qty)
-                        ORDER BY
-                            CASE WHEN d.MaxQty IS NULL THEN 1 ELSE 0 END,
-                            (ISNULL(d.MaxQty, 999999999) - ISNULL(d.MinQty, 0)) ASC,
-                            ISNULL(d.MinQty, 0) DESC,
-                            d.PriceDetailID DESC";
-            var row = await connection.QueryFirstOrDefaultAsync<PriceListPriceRow>(sql, new
-            {
-                PriceListID = priceListId.Value,
-                ItemID = itemId,
-                Qty = effectiveQty,
-                Date = effectiveDate
-            });
-            if (row == null || row.UnitPrice <= 0)
-                return null;
-
-            var price = row.UnitPrice;
-            if (row.DiscountPercent > 0)
-                price = Math.Round(price * (1m - row.DiscountPercent / 100m), 4, MidpointRounding.AwayFromZero);
-            if (row.MinSellingPrice > 0 && price < row.MinSellingPrice)
-                price = row.MinSellingPrice;
-            return price > 0 ? price : null;
+            return await PriceResolution.ResolveAsync(connection, itemId, priceListId,
+                quantity, unitId, currencyId, date);
         }
 
-        private class PriceListPriceRow
+        public async Task<decimal?> GetItemPriceFromListAsync(
+            int itemId, int? priceListId, decimal quantity, int unitId,
+            int? currencyId, DateTime? date = null)
         {
-            public decimal UnitPrice { get; set; }
-            public decimal DiscountPercent { get; set; }
-            public decimal MinSellingPrice { get; set; }
+            var result = await GetItemPriceFromListDetailedAsync(
+                itemId, priceListId, quantity, unitId, currencyId, date);
+            return result?.UnitPrice;
         }
 
         public async Task<List<LookupDto>> GetCashBoxesLookupAsync()
@@ -678,7 +641,21 @@ public async Task<List<LookupDto>> GetWarehousesAsync()
         ViewOnly("SCR_TRANS"),
         ViewOnly("SCR_SINV"),
         ViewOnly("SCR_STOCK"),
-        ViewOnly("SCR_TRANSFER"));
+        ViewOnly("SCR_TRANSFER"),
+        ViewOnly("SCR_RPT_BATCH_COST"),
+        ViewOnly("SCR_RPT_COUNT_VAR"),
+        ViewOnly("SCR_RPT_EXPIRY"),
+        ViewOnly("SCR_RPT_MAT_ISSUE"),
+        ViewOnly("SCR_RPT_PO_OPEN"),
+        ViewOnly("SCR_RPT_PROD_ORDERS"),
+        ViewOnly("SCR_RPT_PROD_OUTPUT"),
+        ViewOnly("SCR_RPT_PUR_ITEM"),
+        ViewOnly("SCR_RPT_REORDER"),
+        ViewOnly("SCR_RPT_SALES_CUST"),
+        ViewOnly("SCR_RPT_SALES_ITEM"),
+        ViewOnly("SCR_RPT_SALES_REP"),
+        ViewOnly("SCR_RPT_SALES_RET"),
+        ViewOnly("SCR_RPT_SLOW"));
 
     using var connection = CreateConnection();
     var sql = @"SELECT WarehouseID AS Id, 
@@ -1135,8 +1112,10 @@ public async Task<List<GRNLineForInvoiceDto>> GetGRNLinesForInvoiceAsync(int grn
                     grd.LineTotalCost,
                     grd.BatchNumber,
                     grd.ExpiryDate,
-                    grd.PODetailID
+                    grd.PODetailID,
+                    ISNULL(pod.TaxRate, 0) AS InvoiceTaxRate
                 FROM dbo.GoodsReceiptDetails grd
+                LEFT JOIN dbo.PurchaseOrderDetails pod ON pod.PODetailID = grd.PODetailID
                 INNER JOIN dbo.GoodsReceiptNotes grn ON grd.GRNID = grn.GRNID
                 INNER JOIN dbo.Items i ON grd.ItemID = i.ItemID
                 INNER JOIN dbo.Units u ON grd.UnitID = u.UnitID

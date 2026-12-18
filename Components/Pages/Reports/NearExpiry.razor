@@ -1,0 +1,37 @@
+@page "/reports/near-expiry"
+@inject ReportService ReportService
+@inject LookupService LookupService
+
+<ReportShell Code="SCR_RPT_EXPIRY" Title="قريب الانتهاء" Description="تشغيلات تنتهي صلاحيتها خلال ثلاثين يومًا أو انتهت" Load="ReportService.GetNearExpiryAsync" ShowPeriod="false">
+    <ExtraFilters Context="f">
+            <div class="select-wrap-luxury">
+                <select @bind="f.WarehouseId">
+                    <option value="">كل المخازن</option>
+                    @foreach (var w in warehouses)
+                    {
+                        <option value="@w.Id">@w.Name</option>
+                    }
+                </select>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+            </div>
+    </ExtraFilters>
+</ReportShell>
+
+@code {
+    private List<LookupDto> warehouses = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            warehouses = await LookupService.GetWarehousesAsync();
+        }
+        catch
+        {
+            // قائمة المخازن قد لا تكون متاحة بصلاحية التقرير وحدها؛
+            // يعمل التقرير حينها على كل المخازن دون فلتر.
+            warehouses = new();
+        }
+    }
+}
+

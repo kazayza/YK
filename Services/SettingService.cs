@@ -118,7 +118,7 @@ WHERE SettingGroup=N'Company'
         /// <summary>
         /// إعدادات الضريبة (TaxEnabled / DefaultTaxRate) لشاشات البيع والشراء والمرتجعات.
         /// قراءة تشغيلية لا تتطلب صلاحية SCR_SETTINGS، لكن تتطلب جلسة مسجلة.
-        /// عند غياب المفاتيح يبقى السلوك الحالي: ضريبة مفعلة بنسبة 14%.
+        /// عند غياب المفاتيح يبقى السلوك الحالي: ضريبة مفعلة بنسبة 14%. القيم المشوهة تعطل الضريبة وتُعلَّم كغير صالحة.
         /// </summary>
         public async Task<TaxSettingsDto> GetTaxSettingsAsync()
         {
@@ -132,7 +132,8 @@ FROM dbo.SystemSettings
 WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
 
             var result = new TaxSettingsDto();
-            foreach (var row in rows)
+            var rowsList = rows.ToList();
+            foreach (var row in rowsList)
             {
                 var value = row.SettingValue?.Trim();
                 if (string.Equals(row.SettingKey, "TaxEnabled", StringComparison.OrdinalIgnoreCase))
@@ -141,13 +142,35 @@ WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
                         result.Enabled = false;
                     else if (value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
                         result.Enabled = true;
+                    else
+                    {
+                        result.Enabled = false;
+                        result.HasInvalidValue = true;
+                        result.InvalidValueMessage = "قيمة إعداد TaxEnabled غير صالحة؛ عوملت الضريبة كمعطلة حتى تصحيح الإعداد.";
+                    }
                 }
-                else if (string.Equals(row.SettingKey, "DefaultTaxRate", StringComparison.OrdinalIgnoreCase)
-                         && decimal.TryParse(value, System.Globalization.NumberStyles.Any,
-                                System.Globalization.CultureInfo.InvariantCulture, out var rate))
+                else if (string.Equals(row.SettingKey, "DefaultTaxRate", StringComparison.OrdinalIgnoreCase))
                 {
-                    result.DefaultRate = Math.Clamp(rate, 0m, 100m);
+                    if (decimal.TryParse(value, System.Globalization.NumberStyles.Any,
+                            System.Globalization.CultureInfo.InvariantCulture, out var rate)
+                        && rate >= 0m && rate <= 100m)
+                    {
+                        result.DefaultRate = rate;
+                    }
+                    else
+                    {
+                        result.DefaultRate = 0m;
+                        result.HasInvalidValue = true;
+                        result.InvalidValueMessage = "قيمة إعداد DefaultTaxRate غير صالحة؛ عومل المعدل الافتراضي كصفر حتى تصحيح الإعداد.";
+                    }
                 }
+            }
+            if (result.HasInvalidValue)
+            {
+                // A malformed tax setting must never silently re-enable tax in production.
+                result.Enabled = false;
+                if (result.InvalidValueMessage?.Contains("DefaultTaxRate") == true)
+                    result.DefaultRate = 0m;
             }
             return result;
         }
