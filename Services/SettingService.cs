@@ -34,6 +34,7 @@ namespace YKCoatings.Services
             var sql = @"SELECT SettingID, SettingKey, SettingValue, SettingDescription, 
                                SettingGroup, DataType
                         FROM dbo.SystemSettings
+                        WHERE SettingKey NOT IN (N'AiMistralApiKey', N'AiCloudflareApiKey')
                         ORDER BY SettingGroup, SettingKey";
             var result = await connection.QueryAsync<SettingDto>(sql);
             return result.ToList();
@@ -100,6 +101,9 @@ WHERE SettingGroup=N'Company'
 
         public async Task<string?> GetSettingValueAsync(string key)
         {
+            // مفاتيح المساعد الذكي سرية خادمية؛ لا تُقرأ من مسار الإعدادات العام أبدًا.
+            if (AiAssistantService.IsSecretSettingKey(key))
+                throw new UnauthorizedAccessException("هذا الإعداد سري ولا يُقرأ من هذه الشاشة.");
             if (string.Equals(key, "SessionTimeout", StringComparison.OrdinalIgnoreCase))
             {
                 if (!_userSession.IsLoggedIn || _userSession.UserID <= 0)
@@ -190,12 +194,16 @@ WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
 
             if (old != null)
             {
+                // قيم المفاتيح السرية لا تدخل سجل التدقيق أبدًا.
+                var isSecret = AiAssistantService.IsSecretSettingKey(old.SettingKey);
                 await _audit.WriteAuditLogAsync(userId, 2, "SystemSettings", settingId.ToString(),
-                    oldValues: System.Text.Json.JsonSerializer.Serialize(new { old.SettingKey, OldValue = old.SettingValue }),
-                    newValues: System.Text.Json.JsonSerializer.Serialize(new { old.SettingKey, NewValue = newValue }),
+                    oldValues: System.Text.Json.JsonSerializer.Serialize(new { old.SettingKey, OldValue = isSecret ? "***" : old.SettingValue }),
+                    newValues: System.Text.Json.JsonSerializer.Serialize(new { old.SettingKey, NewValue = isSecret ? "***" : newValue }),
                     changedColumns: "SettingValue",
                     moduleName: "SCR_SETTINGS",
-                    description: $"تعديل إعداد: {old.SettingDescription ?? old.SettingKey} من [{old.SettingValue}] إلى [{newValue}]");
+                    description: isSecret
+                        ? $"تعديل إعداد سري: {old.SettingKey}"
+                        : $"تعديل إعداد: {old.SettingDescription ?? old.SettingKey} من [{old.SettingValue}] إلى [{newValue}]");
             }
         }
 
@@ -251,6 +259,7 @@ WHERE SettingKey IN (N'TaxEnabled', N'DefaultTaxRate');");
                 "Inventory" => "المخزون",
                 "Manufacturing" => "التصنيع",
                 "Security" => "الأمان",
+                "Ai" => "المساعد الذكي",
                 "System" => "النظام",
                 _ => group ?? "عام"
             };

@@ -1,0 +1,215 @@
+@using YKCoatings.Models
+@using YKCoatings.Services
+@inject AiAssistantService AiAssistant
+@inject UserSessionService UserSession
+
+@if (_available)
+{
+    <button type="button" class="ai-fab" title="المساعد الذكي" aria-label="فتح المساعد الذكي"
+            @onclick="TogglePanel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+    </button>
+
+    @if (_open)
+    {
+        <section class="ai-panel" dir="rtl" aria-label="المساعد الذكي">
+            <header class="ai-panel-header">
+                <div>
+                    <div class="ai-panel-title">المساعد الذكي</div>
+                    <div class="ai-panel-subtitle">استعلام فقط — لا يعدل ولا يعتمد أي بيانات</div>
+                </div>
+                <button type="button" class="ai-close" aria-label="إغلاق" @onclick="() => _open = false">✕</button>
+            </header>
+
+            <div class="ai-messages">
+                @if (_turns.Count == 0)
+                {
+                    <p class="ai-hint">اسأل عن أرصدة العملاء والموردين، أو مخزون صنف، أو المستندات بانتظار الاعتماد، أو كيفية استخدام شاشة في النظام.</p>
+                    <div class="ai-starters">
+                        @foreach (var starter in Starters)
+                        {
+                            <button type="button" class="ai-starter" disabled="@_busy"
+                                    @onclick="() => AskAsync(starter)">@starter</button>
+                        }
+                    </div>
+                }
+                @foreach (var turn in _turns)
+                {
+                    <div class="ai-msg @(turn.Role == "user" ? "ai-msg-user" : "ai-msg-assistant")">@turn.Content</div>
+                }
+                @if (_busy)
+                {
+                    <div class="ai-msg ai-msg-assistant ai-typing" aria-label="جاري الإجابة">
+                        <span></span><span></span><span></span>
+                    </div>
+                }
+                @if (_error is not null)
+                {
+                    <div class="ai-error" role="alert">
+                        <span>@_error</span>
+                        <button type="button" class="ai-retry" disabled="@_busy" @onclick="RetryAsync">إعادة المحاولة</button>
+                    </div>
+                }
+            </div>
+
+            <div class="ai-input-row">
+                <textarea class="ai-input" rows="2" placeholder="اكتب سؤالك هنا…"
+                          @bind="_question" @bind:event="oninput"
+                          @onkeydown="OnKeyDown" disabled="@_busy"></textarea>
+                <button type="button" class="ai-send" disabled="@(_busy || string.IsNullOrWhiteSpace(_question))"
+                        @onclick="() => AskAsync(_question)">إرسال</button>
+            </div>
+        </section>
+    }
+}
+
+<style>
+    .ai-fab {
+        position: fixed; left: 18px; bottom: 18px; z-index: 1200;
+        width: 54px; height: 54px; border-radius: 50%; border: 1px solid #b8912f;
+        background: #0a0f1e; color: #d4af37; cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 8px 24px rgba(10, 15, 30, .35);
+    }
+    .ai-fab svg { width: 26px; height: 26px; }
+    .ai-fab:hover { background: #131b31; }
+    .ai-panel {
+        position: fixed; left: 18px; bottom: 84px; z-index: 1200;
+        width: min(400px, calc(100vw - 36px)); height: min(560px, calc(100vh - 120px));
+        display: flex; flex-direction: column;
+        background: #fffdf7; border: 1px solid #e3d5ae; border-radius: 16px;
+        box-shadow: 0 18px 48px rgba(10, 15, 30, .30); overflow: hidden;
+        font-family: inherit;
+    }
+    .ai-panel-header {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 12px 16px; background: #0a0f1e; color: #f5ecd2;
+        border-bottom: 2px solid #d4af37;
+    }
+    .ai-panel-title { font-weight: 700; font-size: 1rem; }
+    .ai-panel-subtitle { font-size: .78rem; opacity: .8; }
+    .ai-close {
+        background: transparent; border: none; color: #d4af37;
+        font-size: 1rem; cursor: pointer; padding: 4px 8px;
+    }
+    .ai-messages {
+        flex: 1; overflow-y: auto; padding: 14px;
+        display: flex; flex-direction: column; gap: 10px;
+    }
+    .ai-hint { color: #6b6250; font-size: .9rem; line-height: 1.7; margin: 0; }
+    .ai-starters { display: flex; flex-direction: column; gap: 8px; }
+    .ai-starter {
+        text-align: right; padding: 9px 12px; border-radius: 10px; cursor: pointer;
+        border: 1px solid #e3d5ae; background: #fff; color: #3d3728; font-size: .88rem;
+    }
+    .ai-starter:hover:not(:disabled) { border-color: #d4af37; background: #fdf6e0; }
+    .ai-msg {
+        max-width: 88%; padding: 10px 13px; border-radius: 14px;
+        line-height: 1.8; font-size: .92rem; white-space: pre-wrap; word-break: break-word;
+    }
+    .ai-msg-user { align-self: flex-start; background: #0a0f1e; color: #f5ecd2; border-bottom-right-radius: 4px; }
+    .ai-msg-assistant { align-self: flex-end; background: #f4ecd4; color: #2c2718; border-bottom-left-radius: 4px; }
+    .ai-typing { display: flex; gap: 5px; align-items: center; }
+    .ai-typing span {
+        width: 7px; height: 7px; border-radius: 50%; background: #b8912f;
+        animation: ai-blink 1.2s infinite ease-in-out;
+    }
+    .ai-typing span:nth-child(2) { animation-delay: .2s; }
+    .ai-typing span:nth-child(3) { animation-delay: .4s; }
+    @@keyframes ai-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+    .ai-error {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 10px 13px; border-radius: 10px; font-size: .88rem;
+        background: #fdf0f0; border: 1px solid #e5b4b4; color: #8c2b2b;
+    }
+    .ai-retry {
+        border: 1px solid #c98a8a; background: #fff; color: #8c2b2b;
+        border-radius: 8px; padding: 4px 12px; cursor: pointer; white-space: nowrap;
+    }
+    .ai-input-row {
+        display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e3d5ae; background: #fff;
+    }
+    .ai-input {
+        flex: 1; resize: none; border: 1px solid #ddd2b2; border-radius: 10px;
+        padding: 9px 12px; font-family: inherit; font-size: .92rem; line-height: 1.6;
+    }
+    .ai-input:focus { outline: 2px solid #d4af37; outline-offset: 0; }
+    .ai-send {
+        border: none; border-radius: 10px; padding: 0 20px; cursor: pointer;
+        background: #d4af37; color: #0a0f1e; font-weight: 700; font-size: .92rem;
+    }
+    .ai-send:disabled { opacity: .5; cursor: default; }
+</style>
+
+@code {
+    private static readonly string[] Starters =
+    {
+        "ما المستندات بانتظار الاعتماد الآن؟",
+        "ما الأصناف التي بلغت حد إعادة الطلب؟",
+        "لخص مبيعات ومشتريات وإنتاج هذا الشهر",
+        "كيف أطبع كشف حساب عميل؟"
+    };
+
+    private bool _available;
+    private bool _open;
+    private bool _busy;
+    private string _question = string.Empty;
+    private string? _error;
+    private string? _lastQuestion;
+    private readonly List<AiChatTurn> _turns = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (UserSession.IsLoggedIn)
+            _available = await AiAssistant.IsAvailableForCurrentUserAsync();
+    }
+
+    private void TogglePanel() => _open = !_open;
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey && !_busy && !string.IsNullOrWhiteSpace(_question))
+            await AskAsync(_question);
+    }
+
+    private async Task RetryAsync()
+    {
+        if (_lastQuestion is not null)
+            await AskAsync(_lastQuestion, isRetry: true);
+    }
+
+    private async Task AskAsync(string question, bool isRetry = false)
+    {
+        question = question.Trim();
+        if (question.Length == 0 || _busy) return;
+        _busy = true;
+        _error = null;
+        _lastQuestion = question;
+        if (!isRetry)
+        {
+            _turns.Add(new AiChatTurn { Role = "user", Content = question });
+            _question = string.Empty;
+        }
+        StateHasChanged();
+        try
+        {
+            var history = _turns.Take(_turns.Count - 1).ToList();
+            var result = await AiAssistant.AskAsync(question, history);
+            if (result.Success)
+                _turns.Add(new AiChatTurn { Role = "assistant", Content = result.Answer });
+            else
+                _error = result.ErrorMessage ?? "تعذر الحصول على إجابة حاليًا.";
+        }
+        catch (Exception)
+        {
+            _error = "حدث خطأ غير متوقع. حاول مرة أخرى.";
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+}

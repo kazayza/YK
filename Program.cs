@@ -71,6 +71,13 @@ builder.Services.AddScoped<SalesQuotationService>();
 builder.Services.AddScoped<TreasuryService>();
 builder.Services.AddScoped<AccountingService>();
 builder.Services.AddScoped<ReportService>();
+builder.Services.AddHttpClient("AiAssistant", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(65);
+});
+builder.Services.AddScoped<AiProviderClient>();
+builder.Services.AddScoped<AiToolsService>();
+builder.Services.AddScoped<AiAssistantService>();
 
 builder.Services.AddHttpContextAccessor();
 
