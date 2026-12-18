@@ -28,6 +28,14 @@ namespace YKCoatings.Services
         public AiProviderUnavailableException(string message) : base(message) { }
     }
 
+    /// <summary>رفض صريح من المزود (مفتاح/نموذج) برسالة عربية تشخص السبب المرجح.</summary>
+    public sealed class AiProviderRequestException : Exception
+    {
+        public int StatusCode { get; }
+        public AiProviderRequestException(int statusCode, string message) : base(message)
+            => StatusCode = statusCode;
+    }
+
     /// <summary>
     /// عميل موحد لواجهة Chat Completions المتوافقة مع OpenAI لدى Mistral وCloudflare Workers AI.
     /// المفاتيح تمرر خادميًا فقط ولا تُسجل في أي سجل.
@@ -83,19 +91,87 @@ namespace YKCoatings.Services
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (!response.IsSuccessStatusCode)
-                {
                     // لا نعرض جسم الرد للمستخدم ولا نسجله؛ قد يحمل تفاصيل لا تخصه.
-                    if (response.StatusCode == HttpStatusCode.TooManyRequests
-                        || (int)response.StatusCode >= 500
-                        || response.StatusCode == HttpStatusCode.RequestTimeout)
-                        throw new AiProviderUnavailableException(
-                            $"مزود {provider} غير متاح حاليًا ({(int)response.StatusCode}).");
-                    throw new InvalidOperationException(
-                        $"رفض مزود {provider} الطلب ({(int)response.StatusCode}). تحقق من المفتاح واسم النموذج في الإعدادات.");
-                }
+                    throw DescribeError(provider, model, response.StatusCode);
 
                 return ParseCompletion(body, provider);
             }
+        }
+
+        /// <summary>قائمة النماذج المتاحة للحساب لدى المزود، بالمفتاح المحفوظ خادميًا.</summary>
+        public async Task<List<string>> ListModelsAsync(
+            string provider, string apiKey, string cloudflareAccountId,
+            CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get, BaseUrlFor(provider, cloudflareAccountId) + "/models");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+
+            var client = _httpClientFactory.CreateClient("AiAssistant");
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.SendAsync(request, cancellationToken);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                throw new AiProviderUnavailableException($"تعذر الاتصال بمزود {provider} لجلب قائمة النماذج.");
+            }
+
+            using (response)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                    throw DescribeError(provider, null, response.StatusCode);
+
+                JsonObject? root;
+                try { root = JsonNode.Parse(body) as JsonObject; }
+                catch { root = null; }
+
+                var models = new List<string>();
+                if (root?["data"] is JsonArray data)
+                {
+                    foreach (var node in data)
+                    {
+                        var id = (node as JsonObject)?["id"]?.GetValue<string>()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(id) && !models.Contains(id))
+                            models.Add(id);
+                    }
+                }
+                if (models.Count == 0)
+                    throw new AiProviderUnavailableException(
+                        $"لم يُعد مزود {provider} قائمة نماذج مفهومة.");
+                models.Sort(StringComparer.OrdinalIgnoreCase);
+                return models;
+            }
+        }
+
+        private static Exception DescribeError(string provider, string? model, HttpStatusCode status)
+        {
+            var code = (int)status;
+            if (status == HttpStatusCode.TooManyRequests)
+                return new AiProviderUnavailableException(
+                    $"بلغ مزود {provider} حد الاستخدام المؤقت (429)؛ انتظر قليلًا ثم أعد المحاولة.");
+            if (code >= 500 || status == HttpStatusCode.RequestTimeout)
+                return new AiProviderUnavailableException(
+                    $"مزود {provider} غير متاح حاليًا ({code})؛ أعد المحاولة لاحقًا.");
+            if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                var hint = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase)
+                    ? "تأكد من صحة المفتاح ومعرف الحساب، وأن للمفتاح صلاحية Workers AI."
+                    : "تأكد أن المفتاح منسوخ كاملًا دون مسافات، وأن الخطة المجانية مفعلة في لوحة تحكم Mistral بعد تأكيد رقم الهاتف؛ وإن استمر الرفض أنشئ مفتاحًا جديدًا من قسم API Keys.";
+                return new AiProviderRequestException(code,
+                    $"رفض مزود {provider} المفتاح ({code}): المفتاح غير صحيح أو منتهٍ أو لم تُفعَّل الخطة بعد. {hint}");
+            }
+            if (status == HttpStatusCode.NotFound)
+                return new AiProviderRequestException(code, model is null
+                    ? $"لم يجد مزود {provider} الخدمة المطلوبة (404)؛ تحقق من معرف الحساب إن كان المزود Cloudflare."
+                    : $"النموذج «{model}» غير موجود لدى مزود {provider} (404)؛ اختر نموذجًا آخر من القائمة ثم احفظ واختبر.");
+            if (status == HttpStatusCode.BadRequest)
+                return new AiProviderRequestException(code,
+                    $"رفض مزود {provider} الطلب (400)؛ غالبًا النموذج المختار غير متاح لحسابك أو خطتك، فاختر نموذجًا آخر من القائمة ثم احفظ واختبر.");
+            return new AiProviderRequestException(code,
+                $"رفض مزود {provider} الطلب ({code}). تحقق من المفتاح والنموذج المختار في الإعدادات.");
         }
 
         private static AiCompletionResult ParseCompletion(string body, string provider)

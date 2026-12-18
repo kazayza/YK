@@ -118,12 +118,15 @@ SELECT SettingKey, SettingValue FROM dbo.SystemSettings WHERE SettingKey IN @Key
                     ? "@cf/meta/llama-3.3-70b-instruct-fp8-fast" : dto.CloudflareModel.Trim(),
                 ["AiCloudflareAccountId"] = dto.CloudflareAccountId?.Trim() ?? string.Empty
             };
+            // لصق المفتاح قد يحمل مسافات أو أسطرًا زائدة؛ المفاتيح بلا مسافات أصلًا.
+            static string CleanKey(string? key) =>
+                string.Concat((key ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));
             if (dto.ClearMistralApiKey) updates["AiMistralApiKey"] = string.Empty;
             else if (!string.IsNullOrWhiteSpace(dto.NewMistralApiKey))
-                updates["AiMistralApiKey"] = dto.NewMistralApiKey.Trim();
+                updates["AiMistralApiKey"] = CleanKey(dto.NewMistralApiKey);
             if (dto.ClearCloudflareApiKey) updates["AiCloudflareApiKey"] = string.Empty;
             else if (!string.IsNullOrWhiteSpace(dto.NewCloudflareApiKey))
-                updates["AiCloudflareApiKey"] = dto.NewCloudflareApiKey.Trim();
+                updates["AiCloudflareApiKey"] = CleanKey(dto.NewCloudflareApiKey);
 
             using var connection = CreateConnection();
             foreach (var (key, value) in updates)
@@ -181,6 +184,72 @@ ELSE
             catch (Exception ex)
             {
                 return (false, ex.Message);
+            }
+        }
+
+        // ===== قوائم النماذج =====
+
+        private static readonly string[] MistralFallbackModels =
+        {
+            "mistral-small-latest", "mistral-medium-latest", "mistral-large-latest",
+            "open-mistral-nemo", "codestral-latest"
+        };
+
+        private static readonly string[] CloudflareFallbackModels =
+        {
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/meta/llama-3.1-8b-instruct",
+            "@cf/qwen/qwen2.5-coder-32b-instruct",
+            "@cf/mistral/mistral-7b-instruct-v0.2"
+        };
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, List<string> Models)>
+            ModelListCache = new();
+
+        /// <summary>
+        /// نماذج المزود لقائمة الاختيار: تُجلب حية بالمفتاح المحفوظ وتُخزن مؤقتًا عشر دقائق،
+        /// وإن تعذر الجلب تُعاد قائمة احتياطية معروفة مع سبب واضح. النموذج المحفوظ يبقى قابلًا للاختيار دائمًا.
+        /// </summary>
+        public async Task<AiModelOptionsDto> GetModelOptionsAsync(string provider, bool forceRefresh = false)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                SettingsModuleCode, p => p.CanView, "ليس لديك صلاحية عرض إعدادات النظام.");
+            var isCloudflare = string.Equals(provider, "Cloudflare", StringComparison.OrdinalIgnoreCase);
+            var settings = await LoadSettingsAsync();
+            var (apiKey, savedModel, configured) = ProviderConfig(settings, provider);
+            var fallback = (isCloudflare ? CloudflareFallbackModels : MistralFallbackModels).ToList();
+
+            AiModelOptionsDto Result(List<string> models, bool fromProvider, string? note)
+            {
+                var list = models.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (!string.IsNullOrWhiteSpace(savedModel)
+                    && !list.Contains(savedModel, StringComparer.OrdinalIgnoreCase))
+                    list.Insert(0, savedModel);
+                return new AiModelOptionsDto { Models = list, FromProvider = fromProvider, Note = note };
+            }
+
+            if (!configured)
+                return Result(fallback, false,
+                    $"قائمة احتياطية؛ تظهر قائمة نماذج {provider} الحية بعد إدخال المفتاح{(isCloudflare ? " ومعرف الحساب" : "")} وحفظه ثم الضغط على «تحديث القائمة».");
+
+            var cacheKey = $"{provider}:{Suffix(apiKey)}:{settings.CloudflareAccountId}";
+            if (!forceRefresh
+                && ModelListCache.TryGetValue(cacheKey, out var cached)
+                && DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(10))
+                return Result(cached.Models, true, null);
+
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                var models = await _providerClient.ListModelsAsync(
+                    provider, apiKey, settings.CloudflareAccountId, cts.Token);
+                ModelListCache[cacheKey] = (DateTime.UtcNow, models);
+                return Result(models, true, null);
+            }
+            catch (Exception ex)
+            {
+                return Result(fallback, false,
+                    $"تعذر جلب قائمة نماذج {provider} الحية، فهذه قائمة احتياطية. السبب: {ex.Message}");
             }
         }
 

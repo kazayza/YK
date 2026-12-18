@@ -48,8 +48,6 @@ else
         </div>
     </div>
 
-    <YKCoatings.Components.Shared.AiSettingsSection CanEdit="@permissions.CanEdit" />
-
     @if (!string.IsNullOrWhiteSpace(taxSettingsWarning))
     {
         <div class="msg-luxury msg-error" role="alert" style="margin-bottom:12px">@taxSettingsWarning</div>
@@ -115,13 +113,21 @@ else
                         @if(changedInGroup>0){<span class="mt-count changed">@changedInGroup معدل</span>}
                     </button>
                 }
-                <div class="mudtab-indicator-luxury" style="--tabs:@filteredGroups.Count;--active:@Math.Max(0, filteredGroups.IndexOf(activeTab))"></div>
+                <button class="mudtab-btn-luxury @(activeTab==AiTabKey?"active":"")" @onclick="()=>activeTab=AiTabKey" style="--gc:#9C7C2E">
+                    <span class="mt-icon" style="background:color-mix(in srgb,var(--gc) 14%,white);color:var(--gc);border:1px solid color-mix(in srgb,var(--gc) 22%,white)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:16px;height:16px"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg></span>
+                    <span>المساعد الذكي</span>
+                </button>
+                <div class="mudtab-indicator-luxury" style="--tabs:@(filteredGroups.Count + 1);--active:@(activeTab==AiTabKey ? filteredGroups.Count : Math.Max(0, filteredGroups.IndexOf(activeTab)))"></div>
             </div>
 
             <div class="mudtabs-body-luxury">
-                @{
-                    var displayGroups = string.IsNullOrEmpty(activeTab) ? filteredGroups : new List<string>{activeTab};
+                @if (activeTab == AiTabKey)
+                {
+                    <YKCoatings.Components.Shared.AiSettingsSection CanEdit="@permissions.CanEdit" />
                 }
+                else
+                {
+                    var displayGroups = string.IsNullOrEmpty(activeTab) ? filteredGroups : new List<string>{activeTab};
                 @foreach(var group in displayGroups)
                 {
                     var groupSettings = settings.Where(s=>s.SettingGroup==group && (string.IsNullOrWhiteSpace(searchText) || s.SettingKey.Contains(searchText, StringComparison.OrdinalIgnoreCase) || (s.SettingDescription?.Contains(searchText, StringComparison.OrdinalIgnoreCase)??false))).ToList();
@@ -189,6 +195,7 @@ else
                             }
                         </div>
                     </div>
+                }
                 }
             </div>
         </div>
@@ -293,6 +300,7 @@ else
     private int changedCount => editedValues.Count;
     private string searchText = "";
     private string activeTab = "";
+    private const string AiTabKey = "__AI__";
 
     protected override async Task OnInitializedAsync()
     {
@@ -318,9 +326,13 @@ else
             var loadedSettings = await SettingService.GetAllSettingsAsync();
             if (!IsCurrentSettingsLoad(requestVersion, userId, pageUri)) return false;
 
-            settings = loadedSettings ?? new List<SettingDto>();
+            // إعدادات المساعد الذكي لها تبويبها الأخير الخاص؛ لا تظهر في المجموعات العامة.
+            settings = (loadedSettings ?? new List<SettingDto>())
+                .Where(s => !string.Equals(s.SettingGroup, "Ai", StringComparison.OrdinalIgnoreCase))
+                .ToList();
             settingGroups = settings.Select(s => s.SettingGroup ?? "General").Distinct().OrderBy(g => g).ToList();
-            activeTab = settingGroups.FirstOrDefault() ?? string.Empty;
+            if (activeTab != AiTabKey)
+                activeTab = settingGroups.FirstOrDefault() ?? string.Empty;
             foreach (var edit in editedValues.ToArray())
             {
                 var loadedSetting = settings.FirstOrDefault(setting => setting.SettingID == edit.Key);

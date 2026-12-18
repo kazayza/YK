@@ -47,6 +47,14 @@ namespace YKCoatings.Models
         public bool ClearCloudflareApiKey { get; set; }
     }
 
+    /// <summary>خيارات النماذج لقائمة الاختيار: حية من المزود أو احتياطية مع سبب واضح.</summary>
+    public sealed class AiModelOptionsDto
+    {
+        public List<string> Models { get; set; } = new();
+        public bool FromProvider { get; set; }
+        public string? Note { get; set; }
+    }
+
     public sealed class AiChatTurn
     {
         public string Role { get; set; } = "user"; // user | assistant
