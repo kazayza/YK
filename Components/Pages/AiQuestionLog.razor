@@ -1,0 +1,321 @@
+@page "/ai/question-log"
+@using YKCoatings.Helpers
+@using YKCoatings.Models
+@using YKCoatings.Services
+@inject AiAssistantService AiAssistant
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+
+<PageTitle>سجل أسئلة المساعد</PageTitle>
+
+@if (!_checked)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>جاري التحقق...</h4></div>
+}
+else if (!_authorized)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>ليس لديك صلاحية عرض سجل أسئلة المساعد.</h4></div>
+}
+else
+{
+<div class="luxury-page full-width" dir="rtl">
+    <div class="luxury-header-hybrid">
+        <div class="lh-gold-line"></div>
+        <div class="lh-bg-logo"><img src="/images/yk-icon-gold.png" alt="YK" /></div>
+        <div class="lh-content">
+            <div class="lh-right">
+                <div class="lh-logo-wrap"><img src="/images/yk-icon-gold.png" alt="YK" class="lh-logo" /></div>
+                <div class="lh-text"><h2 class="lh-title">سجل أسئلة المساعد</h2></div>
+            </div>
+            <div class="lh-actions">
+                <span class="lh-badge"><span class="lh-dot"></span>@_total سجل</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="filter-luxury">
+        <div class="select-wrap-luxury">
+            <select @bind="_userIdText" @bind:after="ApplyFilters" style="min-width:170px">
+                <option value="">كل المستخدمين</option>
+                @foreach (var u in _users)
+                {
+                    <option value="@u.UserID">@u.FullName</option>
+                }
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </div>
+        <div class="select-wrap-luxury"><input type="date" @bind="_dateFrom" @bind:after="ApplyFilters" style="height:42px;border:1.5px solid #e8e2d0;border-radius:12px;padding:0 12px;font-family:'Tajawal';font-size:.82rem" /><small style="font-size:.65rem;color:#8B95A5;margin-right:4px">من</small></div>
+        <div class="select-wrap-luxury"><input type="date" @bind="_dateTo" @bind:after="ApplyFilters" style="height:42px;border:1.5px solid #e8e2d0;border-radius:12px;padding:0 12px;font-family:'Tajawal';font-size:.82rem" /><small style="font-size:.65rem;color:#8B95A5;margin-right:4px">إلى</small></div>
+        <div class="select-wrap-luxury">
+            <select @bind="_successText" @bind:after="ApplyFilters">
+                <option value="">الكل</option>
+                <option value="1">ناجح</option>
+                <option value="0">فاشل</option>
+            </select>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        </div>
+        <div class="search-luxury" style="min-width:200px;flex:1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" placeholder="ابحث في السؤال أو الإجابة..." @bind="_search" @bind:event="oninput" @onkeyup="OnSearchKeyUp" />
+        </div>
+        <button class="btn-luxury btn-ghost-luxury" @onclick="ResetFilters">إعادة تعيين</button>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري التحميل...</p></div>
+    }
+    else if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <div role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border:1px solid #fecaca;border-radius:12px;background:#fef2f2;color:#991b1b">
+            <span>@_loadError</span>
+            <button type="button" class="btn-luxury btn-ghost-luxury" @onclick="LoadAsync">إعادة المحاولة</button>
+        </div>
+    }
+    else if (_rows.Count == 0)
+    {
+        <div class="empty-luxury"><h4>لا توجد أسئلة مسجلة</h4></div>
+    }
+    else
+    {
+        <div class="table-card-luxury full">
+            <div class="table-responsive">
+                <table class="table-luxury detailed">
+                    <thead>
+                        <tr>
+                            <th class="th-num">#</th><th>الوقت</th><th>المستخدم</th><th>السؤال</th>
+                            <th>المزود / النموذج</th><th>الحالة</th><th class="th-actions">التفاصيل</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ var rowNum = (_page - 1) * PageSize; }
+                        @foreach (var row in _rows)
+                        {
+                            rowNum++;
+                            <tr>
+                                <td class="td-num">@rowNum</td>
+                                <td><span class="level-badge">@row.CreatedDate.ToString("dd/MM/yyyy")</span><br /><small style="color:#8B95A5">@row.CreatedDate.ToString("hh:mm tt")</small></td>
+                                <td>@row.UserName</td>
+                                <td class="td-muted" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@row.Question">@row.Question</td>
+                                <td>
+                                    <span class="doc-num-luxury">@(row.ProviderUsed ?? "—")</span>
+                                    @if (!string.IsNullOrWhiteSpace(row.ModelUsed))
+                                    {
+                                        <br /><small style="color:#9ca3af;font-size:.68rem" dir="ltr">@row.ModelUsed</small>
+                                    }
+                                    else
+                                    {
+                                        <br /><small style="color:#9ca3af;font-size:.68rem">النموذج غير مسجل</small>
+                                    }
+                                </td>
+                                <td>
+                                    @if (row.Success)
+                                    {
+                                        <span class="status-badge-luxury" style="--sc:#10b981"><span class="status-dot" style="--sc:#10b981"></span>ناجح</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="status-badge-luxury" style="--sc:#ef4444"><span class="status-dot" style="--sc:#ef4444"></span>فاشل</span>
+                                    }
+                                </td>
+                                <td class="td-center">
+                                    <button type="button" class="act-btn" style="color:#2563eb;border-color:#bfdbfe"
+                                            title="التفاصيل" @onclick="() => ToggleDetail(row.LogID)">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    </button>
+                                </td>
+                            </tr>
+                            @if (_expandedId == row.LogID)
+                            {
+                                <tr>
+                                    <td colspan="7" style="background:#fffdf7">
+                                        <div class="ai-log-detail">
+                                            <div class="ai-log-label">السؤال</div>
+                                            <div class="ai-log-question">@row.Question</div>
+                                            <div class="ai-log-label">@(row.Success ? "الإجابة" : "الخطأ")</div>
+                                            @if (!string.IsNullOrWhiteSpace(row.AnswerText))
+                                            {
+                                                <div class="ai-log-answer ai-md">@((MarkupString)AiMarkdown.ToHtml(row.AnswerText))</div>
+                                            }
+                                            else if (!row.Success && !string.IsNullOrWhiteSpace(row.ErrorMessage))
+                                            {
+                                                <div class="ai-log-answer">@row.ErrorMessage</div>
+                                            }
+                                            else
+                                            {
+                                                <div class="ai-log-answer" style="color:#8B95A5">الإجابة غير محفوظة</div>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(row.ToolsCalled))
+                                            {
+                                                <div class="ai-log-tools">الأدوات المستخدمة: <span dir="ltr">@row.ToolsCalled</span></div>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="ai-log-pager">
+            <button type="button" class="btn-luxury btn-ghost-luxury" disabled="@(_page <= 1)" @onclick="() => GoToPage(_page - 1)">السابق</button>
+            <span>صفحة @_page من @TotalPages</span>
+            <button type="button" class="btn-luxury btn-ghost-luxury" disabled="@(_page >= TotalPages)" @onclick="() => GoToPage(_page + 1)">التالي</button>
+        </div>
+    }
+</div>
+}
+
+<style>
+    .ai-log-detail { padding: 8px 6px; }
+    .ai-log-label { font-weight: 700; color: #0a0f1e; margin: 10px 0 5px; font-size: .88rem; }
+    .ai-log-label:first-child { margin-top: 0; }
+    .ai-log-question {
+        background: #0a0f1e; color: #f5ecd2; border-radius: 12px;
+        padding: 10px 14px; line-height: 1.8; white-space: pre-wrap; word-break: break-word;
+    }
+    .ai-log-answer {
+        background: #f4ecd4; color: #2c2718; border-radius: 12px;
+        padding: 10px 14px; line-height: 1.8; word-break: break-word;
+    }
+    .ai-log-tools { margin-top: 10px; color: #8B95A5; font-size: .8rem; }
+    .ai-log-pager {
+        display: flex; align-items: center; justify-content: center; gap: 14px;
+        padding: 16px 0 4px; color: #6b6250; font-size: .88rem;
+    }
+    .ai-md-p { margin: 0 0 8px; }
+    .ai-md-p:last-child { margin-bottom: 0; }
+    .ai-md-h { margin: 12px 0 6px; font-size: 1rem; color: #0a0f1e; }
+    .ai-md-h:first-child { margin-top: 0; }
+    .ai-md-list { margin: 4px 0 8px; padding-right: 20px; }
+    .ai-md-list li { margin-bottom: 3px; }
+    .ai-md-hr { border: none; border-top: 1px solid #ddd2b2; margin: 10px 0; }
+    .ai-md code {
+        background: #fff; border: 1px solid #e3d5ae; border-radius: 5px;
+        padding: 0 5px; font-size: .85em; direction: ltr; unicode-bidi: embed;
+    }
+    .ai-md-table-wrap { overflow-x: auto; margin: 8px 0; }
+    .ai-md-table { border-collapse: collapse; width: 100%; font-size: .88rem; background: #fff; }
+    .ai-md-table th, .ai-md-table td {
+        border: 1px solid #e3d5ae; padding: 6px 9px; text-align: right; white-space: nowrap;
+    }
+    .ai-md-table th { background: #0a0f1e; color: #f5ecd2; font-weight: 700; }
+    .ai-md-table tbody tr:nth-child(even) { background: #fdf6e0; }
+</style>
+
+@code {
+    private const int PageSize = 20;
+
+    private bool _checked;
+    private bool _authorized;
+    private bool _loading;
+    private string? _loadError;
+    private List<AiQuestionLogRowDto> _rows = new();
+    private List<AiLogUserDto> _users = new();
+    private int _total;
+    private int _page = 1;
+    private int? _expandedId;
+
+    private string _userIdText = string.Empty;
+    private string _successText = string.Empty;
+    private string _search = string.Empty;
+    private DateTime? _dateFrom;
+    private DateTime? _dateTo;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(_total / (double)PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSession.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+        if (!PermissionService.IsLoaded)
+            await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+        _authorized = PermissionService.CanView(AiAssistantService.LogModuleCode);
+        _checked = true;
+        if (_authorized)
+        {
+            try { _users = await AiAssistant.GetLogUsersAsync(); }
+            catch { _users = new(); }
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        StateHasChanged();
+        try
+        {
+            var result = await AiAssistant.GetQuestionLogAsync(new AiQuestionLogFilterDto
+            {
+                UserID = int.TryParse(_userIdText, out var uid) ? uid : null,
+                DateFrom = _dateFrom,
+                DateTo = _dateTo,
+                Search = string.IsNullOrWhiteSpace(_search) ? null : _search.Trim(),
+                Success = _successText == "1" ? true : _successText == "0" ? false : null,
+                Page = _page,
+                PageSize = PageSize
+            });
+            _rows = result.Rows;
+            _total = result.TotalCount;
+            if (_page > TotalPages && _total > 0)
+            {
+                _page = TotalPages;
+                await LoadAsync();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _rows = new();
+            _total = 0;
+            _loadError = ex.Message.Contains("AnswerText") || ex.Message.Contains("AiQuestionLog")
+                ? "جدول سجل الأسئلة غير مكتمل؛ شغّل سكربت إعداد المساعد المحدث (yk-ai-07-setup.sql) ثم أعد المحاولة."
+                : "تعذر تحميل سجل الأسئلة حاليًا.";
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ApplyFilters()
+    {
+        _page = 1;
+        _expandedId = null;
+        await LoadAsync();
+    }
+
+    private async Task OnSearchKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await ApplyFilters();
+    }
+
+    private async Task ResetFilters()
+    {
+        _userIdText = string.Empty;
+        _successText = string.Empty;
+        _search = string.Empty;
+        _dateFrom = null;
+        _dateTo = null;
+        await ApplyFilters();
+    }
+
+    private async Task GoToPage(int page)
+    {
+        _page = Math.Clamp(page, 1, TotalPages);
+        _expandedId = null;
+        await LoadAsync();
+    }
+
+    private void ToggleDetail(int logId) =>
+        _expandedId = _expandedId == logId ? null : logId;
+}

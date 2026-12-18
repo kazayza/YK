@@ -75,6 +75,8 @@ namespace YKCoatings.Helpers
             "SCR_ROLES" => "shield-user",
             "SCR_AUDIT" => "shield-check",
             "SCR_LOGINLOG" => "log-in",
+            "SCR_AI" => "message-circle",
+            "SCR_AI_LOG" => "messages-square",
             "SCR_REPORTS" => "chart-pie",
 
             _ => "box"

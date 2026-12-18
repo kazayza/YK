@@ -46,7 +46,7 @@ namespace YKCoatings.Services
             new("item_stock", "مخزون صنف في كل مخزن ووحدته وحد إعادة الطلب. ابحث بالاسم أو الكود.",
                 new[] { "SCR_ITEMS" },
                 new[] { ("search", "string", "اسم الصنف أو كوده أو جزء منه", true) }),
-            new("low_stock", "الأصناف التي بلغت حد إعادة الطلب أو دونه، مرتبة بالأشد نقصًا.",
+            new("low_stock", "الأصناف التي بلغت حدها المعتمد أو دونه (الحد المعتمد هو الأكبر من حد إعادة الطلب والحد الأدنى، والكمية هي المتاحة بعد المحجوز، كتقرير تحت حد الطلب)، مرتبة بالأشد نقصًا.",
                 new[] { "SCR_RPT_REORDER" },
                 new[] { ("limit", "integer", "عدد الأصناف المطلوب (الحد الأقصى 20)", false) }),
             new("pending_documents", "المستندات بانتظار الاعتماد: عددها وأقدمها، بحسب ما يملكه المستخدم من صلاحيات.",
@@ -62,6 +62,9 @@ namespace YKCoatings.Services
             new("aging_summary", "إجماليات أعمار ذمم العملاء أو الموردين: غير مستحق، 1-30، 31-60، 61-90، أكثر من 90 يومًا.",
                 new[] { "SCR_RPT_CUST_AGING", "SCR_RPT_SUP_AGING" },
                 new[] { ("party", "string", "customer للعملاء أو supplier للموردين أو both لكليهما", false) }),
+            new("recent_documents_general", "أحدث المستندات المسجلة في النظام عمومًا: فواتير مبيعات وشراء وسندات قبض وصرف وأوامر إنتاج، المقدمة للاعتماد والمعتمدة، الأحدث أولًا. استخدمها عند السؤال عن أحدث المستندات دون اسم طرف.",
+                new[] { "SCR_SINV", "SCR_PINV", "SCR_RECV", "SCR_PAYV", "SCR_PRODORD" },
+                new[] { ("limit", "integer", "عدد المستندات المطلوب (الحد الأقصى 20)", false) }),
             new("recent_documents", "أحدث فواتير وسندات عميل أو مورد بعينه.",
                 new[] { "SCR_CUSTOMERS", "SCR_SUPPLIERS" },
                 new[]
@@ -133,6 +136,7 @@ namespace YKCoatings.Services
                     "pending_documents" => await PendingDocumentsAsync(ctx),
                     "period_summary" => await PeriodSummaryAsync(Str(args, "from_date"), Str(args, "to_date"), ctx),
                     "aging_summary" => await AgingSummaryAsync(Str(args, "party"), ctx),
+                    "recent_documents_general" => await RecentDocumentsGeneralAsync(Int(args, "limit", 20), ctx),
                     "recent_documents" => await RecentDocumentsAsync(Str(args, "party_type"), Str(args, "search"), ctx),
                     _ => Error("أداة غير معروفة.")
                 };
@@ -336,27 +340,44 @@ ORDER BY i.ItemNameAr, w.WarehouseNameAr", new { Like = Like(search) })).ToList(
             public string ItemName { get; set; } = string.Empty;
             public string UnitName { get; set; } = string.Empty;
             public decimal ReorderLevel { get; set; }
-            public decimal TotalQty { get; set; }
+            public decimal MinStockLevel { get; set; }
+            public decimal Threshold { get; set; }
+            public decimal AvailableQty { get; set; }
         }
 
         private async Task<string> LowStockAsync(int limit)
         {
             limit = Math.Clamp(limit, 1, 20);
-            using var connection = CreateConnection();
-            var rows = (await connection.QueryAsync<LowStockRow>(@"
-SELECT TOP (@Limit) i.ItemCode, i.ItemNameAr AS ItemName, ISNULL(u.UnitNameAr,N'') AS UnitName,
-       i.ReorderLevel,
-       ISNULL((SELECT SUM(CurrentQty) FROM dbo.InventoryBalance b WHERE b.ItemID=i.ItemID),0) AS TotalQty
+            // تعريف تقرير «تحت حد الطلب» نفسه: الحد المعتمد = الأكبر من حد إعادة الطلب
+            // والحد الأدنى، والكمية المتاحة = الحالي ناقص المحجوز عبر كل المخازن.
+            const string threshold =
+                "CASE WHEN ISNULL(i.ReorderLevel,0)>ISNULL(i.MinStockLevel,0) " +
+                "THEN ISNULL(i.ReorderLevel,0) ELSE ISNULL(i.MinStockLevel,0) END";
+            const string available = "ISNULL(b.CurrentQty,0)-ISNULL(b.ReservedQty,0)";
+            const string fromWhere = @"
 FROM dbo.Items i
 LEFT JOIN dbo.Units u ON u.UnitID=i.PrimaryUnitID
-WHERE i.IsActive=1 AND i.ReorderLevel>0
-  AND ISNULL((SELECT SUM(CurrentQty) FROM dbo.InventoryBalance b WHERE b.ItemID=i.ItemID),0) <= i.ReorderLevel
-ORDER BY (i.ReorderLevel - ISNULL((SELECT SUM(CurrentQty) FROM dbo.InventoryBalance b WHERE b.ItemID=i.ItemID),0)) DESC",
+LEFT JOIN (
+    SELECT ItemID, SUM(ISNULL(CurrentQty,0)) AS CurrentQty,
+           SUM(ISNULL(ReservedQty,0)) AS ReservedQty
+    FROM dbo.InventoryBalance GROUP BY ItemID
+) b ON b.ItemID=i.ItemID
+WHERE i.IsActive=1
+  AND (ISNULL(i.ReorderLevel,0)>0 OR ISNULL(i.MinStockLevel,0)>0)";
+            using var connection = CreateConnection();
+            var rows = (await connection.QueryAsync<LowStockRow>($@"
+SELECT TOP (@Limit) i.ItemCode, i.ItemNameAr AS ItemName, ISNULL(u.UnitNameAr,N'') AS UnitName,
+       ISNULL(i.ReorderLevel,0) AS ReorderLevel,
+       ISNULL(i.MinStockLevel,0) AS MinStockLevel,
+       {threshold} AS Threshold,
+       {available} AS AvailableQty
+{fromWhere}
+  AND {available} <= {threshold}
+ORDER BY ({threshold}) - ({available}) DESC, i.ItemNameAr",
                 new { Limit = limit })).ToList();
-            var total = await connection.ExecuteScalarAsync<int>(@"
-SELECT COUNT(*) FROM dbo.Items i
-WHERE i.IsActive=1 AND i.ReorderLevel>0
-  AND ISNULL((SELECT SUM(CurrentQty) FROM dbo.InventoryBalance b WHERE b.ItemID=i.ItemID),0) <= i.ReorderLevel");
+            var total = await connection.ExecuteScalarAsync<int>($@"
+SELECT COUNT(*) {fromWhere}
+  AND {available} <= {threshold}");
 
             var items = new JsonArray();
             foreach (var r in rows)
@@ -365,15 +386,17 @@ WHERE i.IsActive=1 AND i.ReorderLevel>0
                     ["الكود"] = r.ItemCode,
                     ["الاسم"] = r.ItemName,
                     ["الوحدة"] = r.UnitName,
-                    ["الكمية الحالية"] = Num(r.TotalQty),
+                    ["الكمية المتاحة"] = Num(r.AvailableQty),
                     ["حد إعادة الطلب"] = Num(r.ReorderLevel),
-                    ["النقص عن الحد"] = Num(r.ReorderLevel - r.TotalQty)
+                    ["الحد الأدنى"] = Num(r.MinStockLevel),
+                    ["الحد المعتمد"] = Num(r.Threshold),
+                    ["النقص عن الحد"] = Num(r.Threshold - r.AvailableQty)
                 });
             return new JsonObject
             {
                 ["إجمالي الأصناف تحت الحد"] = total,
                 ["المعروض"] = items,
-                ["ملحوظة"] = "الأصناف بلا حد إعادة طلب محدد لا تدخل هذا الاستعلام."
+                ["ملحوظة"] = "الحد المعتمد هو الأكبر من حد إعادة الطلب والحد الأدنى، والكمية المتاحة بعد خصم المحجوز، كتقرير تحت حد الطلب ولوحة القيادة. الأصناف بلا حدود محددة لا تدخل هذا الاستعلام."
             }.ToJsonString();
         }
 
@@ -627,6 +650,89 @@ ORDER BY SupplierNameAr", new { Like = Like(search) });
             {
                 ["الطرف"] = partyName,
                 ["أحدث المستندات المعتمدة"] = docs
+            }.ToJsonString();
+        }
+
+        private sealed class RecentGeneralRow
+        {
+            public string DocType { get; set; } = string.Empty;
+            public string Number { get; set; } = string.Empty;
+            public DateTime DocDate { get; set; }
+            public string Party { get; set; } = string.Empty;
+            public decimal? Amount { get; set; }
+            public string StatusName { get; set; } = string.Empty;
+        }
+
+        /// <summary>أحدث المستندات عمومًا، كل نوع بصلاحية عرضه وحدها؛ المقدم للاعتماد والمعتمد فقط.</summary>
+        private async Task<string> RecentDocumentsGeneralAsync(int limit, ToolContext ctx)
+        {
+            limit = Math.Clamp(limit, 1, 20);
+            var parts = new List<string>();
+            if (ctx.Can("SCR_SINV"))
+                parts.Add(@"SELECT N'فاتورة مبيعات' AS DocType, si.InvoiceNumber AS Number, si.InvoiceDate AS DocDate,
+                    ISNULL(c.CustomerNameAr, N'') AS Party, CAST(si.TotalAmount AS DECIMAL(18,2)) AS Amount,
+                    CASE si.InvoiceStatus WHEN 2 THEN N'بانتظار الاعتماد' WHEN 3 THEN N'معتمدة'
+                        WHEN 4 THEN N'مدفوعة بالكامل' WHEN 5 THEN N'متأخرة' ELSE N'غير محدد' END AS StatusName
+                    FROM dbo.SalesInvoices si
+                    LEFT JOIN dbo.Customers c ON c.CustomerID = si.CustomerID
+                    WHERE si.InvoiceStatus IN (2,3,4,5)");
+            if (ctx.Can("SCR_PINV"))
+                parts.Add(@"SELECT N'فاتورة شراء', pi.InvoiceNumber, pi.InvoiceDate,
+                    ISNULL(s.SupplierNameAr, N''), CAST(pi.TotalAmount AS DECIMAL(18,2)),
+                    CASE pi.InvoiceStatus WHEN 2 THEN N'مقدمة للاعتماد' WHEN 3 THEN N'معتمدة'
+                        WHEN 4 THEN N'مدفوعة جزئيًا' WHEN 5 THEN N'مدفوعة بالكامل' WHEN 6 THEN N'متأخرة'
+                        ELSE N'غير محدد' END
+                    FROM dbo.PurchaseInvoices pi
+                    LEFT JOIN dbo.Suppliers s ON s.SupplierID = pi.SupplierID
+                    WHERE pi.InvoiceStatus IN (2,3,4,5,6)");
+            if (ctx.Can("SCR_RECV"))
+                parts.Add(@"SELECT N'سند قبض', rv.ReceiptNumber, rv.ReceiptDate,
+                    ISNULL(rv.ReceivedFrom, N''), CAST(rv.Amount AS DECIMAL(18,2)),
+                    CASE rv.ReceiptStatus WHEN 1 THEN N'مسودة' WHEN 2 THEN N'معتمد' ELSE N'غير محدد' END
+                    FROM dbo.ReceiptVouchers rv
+                    WHERE rv.ReceiptStatus IN (1,2)");
+            if (ctx.Can("SCR_PAYV"))
+                parts.Add(@"SELECT N'سند صرف', pv.PaymentNumber, pv.PaymentDate,
+                    ISNULL(pv.PaidTo, N''), CAST(pv.Amount AS DECIMAL(18,2)),
+                    CASE pv.PaymentStatus WHEN 1 THEN N'مسودة' WHEN 2 THEN N'معتمد' ELSE N'غير محدد' END
+                    FROM dbo.PaymentVouchers pv
+                    WHERE pv.PaymentStatus IN (1,2)");
+            if (ctx.Can("SCR_PRODORD"))
+                parts.Add(@"SELECT N'أمر إنتاج', po.OrderNumber, po.OrderDate,
+                    ISNULL(i.ItemNameAr, N''), CAST(NULL AS DECIMAL(18,2)),
+                    CASE po.OrderStatus WHEN 2 THEN N'معتمد' WHEN 3 THEN N'جاري التجهيز'
+                        WHEN 4 THEN N'قيد التصنيع' WHEN 5 THEN N'فحص الجودة' WHEN 6 THEN N'مكتمل'
+                        ELSE N'غير محدد' END
+                    FROM dbo.ProductionOrders po
+                    LEFT JOIN dbo.Items i ON i.ItemID = po.ProductItemID
+                    WHERE po.OrderStatus IN (2,3,4,5,6)");
+            if (parts.Count == 0) return Error("لا صلاحيات مستندات متاحة لهذا المستخدم.");
+
+            using var connection = CreateConnection();
+            var rows = (await connection.QueryAsync<RecentGeneralRow>(
+                $"SELECT TOP (@Limit) DocType, Number, DocDate, Party, Amount, StatusName FROM (\n"
+                + string.Join("\nUNION ALL\n", parts)
+                + "\n) d ORDER BY DocDate DESC, Number DESC",
+                new { Limit = limit })).ToList();
+
+            var docs = new JsonArray();
+            foreach (var r in rows)
+            {
+                var doc = new JsonObject
+                {
+                    ["النوع"] = r.DocType,
+                    ["الرقم"] = r.Number,
+                    ["التاريخ"] = Date(r.DocDate),
+                    ["الطرف أو المنتج"] = r.Party,
+                    ["الحالة"] = r.StatusName
+                };
+                if (r.Amount is not null) doc["المبلغ"] = Num(r.Amount.Value);
+                docs.Add(doc);
+            }
+            return new JsonObject
+            {
+                ["أحدث المستندات"] = docs,
+                ["ملحوظة"] = "المقدمة للاعتماد والمعتمدة فقط، مرتبة بالأحدث، وبحسب صلاحيات المستخدم."
             }.ToJsonString();
         }
     }

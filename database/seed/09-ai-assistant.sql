@@ -70,8 +70,10 @@ BEGIN
         LogID       INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_AiQuestionLog PRIMARY KEY,
         UserID      INT NOT NULL,
         Question    NVARCHAR(2000) NOT NULL,
+        AnswerText  NVARCHAR(MAX) NULL,
         ToolsCalled NVARCHAR(500) NULL,
         ProviderUsed NVARCHAR(50) NULL,
+        ModelUsed   NVARCHAR(100) NULL,
         Success     BIT NOT NULL CONSTRAINT DF_AiQuestionLog_Success DEFAULT (0),
         ErrorMessage NVARCHAR(500) NULL,
         CreatedDate DATETIME2(7) NOT NULL CONSTRAINT DF_AiQuestionLog_Created DEFAULT (GETDATE())
@@ -79,5 +81,38 @@ BEGIN
     CREATE INDEX IX_AiQuestionLog_CreatedDate ON dbo.AiQuestionLog (CreatedDate);
     CREATE INDEX IX_AiQuestionLog_UserID ON dbo.AiQuestionLog (UserID);
 END
+
+-- أعمدة الإجابة والنموذج للجداول القائمة (آمن للتكرار)
+IF COL_LENGTH(N'dbo.AiQuestionLog', N'AnswerText') IS NULL
+    ALTER TABLE dbo.AiQuestionLog ADD AnswerText NVARCHAR(MAX) NULL;
+IF COL_LENGTH(N'dbo.AiQuestionLog', N'ModelUsed') IS NULL
+    ALTER TABLE dbo.AiQuestionLog ADD ModelUsed NVARCHAR(100) NULL;
+
+-- 4) وحدة «سجل أسئلة المساعد» تحت إدارة النظام (والد سجل العمليات إن وجد)
+IF NOT EXISTS (SELECT 1 FROM dbo.SystemModules WHERE ModuleCode = 'SCR_AI_LOG')
+BEGIN
+    DECLARE @AdminParent INT, @LogSort INT;
+    SELECT @AdminParent = ParentModuleID FROM dbo.SystemModules WHERE ModuleCode = 'SCR_AUDIT';
+    SELECT @LogSort = ISNULL(MAX(SortOrder), 0) + 10 FROM dbo.SystemModules
+     WHERE (@AdminParent IS NULL AND ParentModuleID IS NULL) OR ParentModuleID = @AdminParent;
+    INSERT INTO dbo.SystemModules (ParentModuleID, ModuleCode, ModuleNameAr, IconName, ModuleType, SortOrder, IsActive)
+    VALUES (@AdminParent, 'SCR_AI_LOG', N'سجل أسئلة المساعد', 'messages-square', 2, @LogSort, 1);
+END
+
+UPDATE dbo.SystemModules SET IsActive = 1 WHERE ModuleCode = 'SCR_AI_LOG' AND IsActive = 0;
+
+-- منح «عرض» للأدوار النظامية فقط؛ بقية الأدوار تُمنح يدويًا من: المستخدمون ← الأدوار.
+INSERT INTO dbo.RolePermissions (RoleID, ModuleID, CanView, CanAdd, CanEdit, CanDelete, CanPrint, CanExport, CanApprove, CanPost, CanCancel, CreatedDate)
+SELECT r.RoleID, m.ModuleID, 1, 0, 0, 0, 0, 0, 0, 0, 0, GETDATE()
+FROM dbo.UserRoles r
+CROSS JOIN dbo.SystemModules m
+WHERE r.IsSystemRole = 1 AND m.ModuleCode = 'SCR_AI_LOG'
+  AND NOT EXISTS (SELECT 1 FROM dbo.RolePermissions rp WHERE rp.RoleID = r.RoleID AND rp.ModuleID = m.ModuleID);
+
+UPDATE rp SET rp.CanView = 1
+FROM dbo.RolePermissions rp
+JOIN dbo.UserRoles r ON r.RoleID = rp.RoleID AND r.IsSystemRole = 1
+JOIN dbo.SystemModules m ON m.ModuleID = rp.ModuleID AND m.ModuleCode = 'SCR_AI_LOG'
+WHERE rp.CanView = 0;
 
 COMMIT TRANSACTION;

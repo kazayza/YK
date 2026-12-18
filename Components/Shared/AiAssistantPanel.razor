@@ -1,5 +1,6 @@
 @using YKCoatings.Models
 @using YKCoatings.Services
+@using YKCoatings.Helpers
 @inject AiAssistantService AiAssistant
 @inject UserSessionService UserSession
 
@@ -14,13 +15,26 @@
 
     @if (_open)
     {
-        <section class="ai-panel" dir="rtl" aria-label="المساعد الذكي">
+        <section class="ai-panel @(_expanded ? "ai-panel-expanded" : "")" dir="rtl" aria-label="المساعد الذكي">
             <header class="ai-panel-header">
                 <div>
                     <div class="ai-panel-title">المساعد الذكي</div>
                     <div class="ai-panel-subtitle">استعلام فقط — لا يعدل ولا يعتمد أي بيانات</div>
                 </div>
-                <button type="button" class="ai-close" aria-label="إغلاق" @onclick="() => _open = false">✕</button>
+                <div class="ai-header-actions">
+                    <button type="button" class="ai-close" aria-label="@(_expanded ? "تصغير" : "تكبير")"
+                            title="@(_expanded ? "تصغير" : "تكبير")" @onclick="() => _expanded = !_expanded">
+                        @if (_expanded)
+                        {
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3v5H3M16 3v5h5M8 21v-5H3M16 21v-5h5"/></svg>
+                        }
+                        else
+                        {
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                        }
+                    </button>
+                    <button type="button" class="ai-close" aria-label="إغلاق" @onclick="() => _open = false">✕</button>
+                </div>
             </header>
 
             <div class="ai-messages">
@@ -37,7 +51,14 @@
                 }
                 @foreach (var turn in _turns)
                 {
-                    <div class="ai-msg @(turn.Role == "user" ? "ai-msg-user" : "ai-msg-assistant")">@turn.Content</div>
+                    @if (turn.Role == "user")
+                    {
+                        <div class="ai-msg ai-msg-user">@turn.Content</div>
+                    }
+                    else
+                    {
+                        <div class="ai-msg ai-msg-assistant ai-md">@((MarkupString)AiMarkdown.ToHtml(turn.Content))</div>
+                    }
                 }
                 @if (_busy)
                 {
@@ -90,10 +111,45 @@
     }
     .ai-panel-title { font-weight: 700; font-size: 1rem; }
     .ai-panel-subtitle { font-size: .78rem; opacity: .8; }
+    .ai-header-actions { display: flex; align-items: center; gap: 2px; }
     .ai-close {
         background: transparent; border: none; color: #d4af37;
         font-size: 1rem; cursor: pointer; padding: 4px 8px;
+        display: inline-flex; align-items: center; justify-content: center;
     }
+    .ai-close svg { width: 17px; height: 17px; }
+    .ai-close:hover { color: #f5ecd2; }
+    .ai-panel { transition: width .25s ease, height .25s ease, left .25s ease, bottom .25s ease, border-radius .25s ease; }
+    .ai-panel-expanded {
+        left: 50%; bottom: 50%; transform: translate(-50%, 50%);
+        width: min(920px, calc(100vw - 32px)); height: min(860px, calc(100vh - 48px));
+    }
+    .ai-panel-expanded .ai-msg { max-width: 92%; }
+    @@media (max-width: 640px) {
+        .ai-panel-expanded {
+            left: 0; bottom: 0; transform: none;
+            width: 100vw; height: 100dvh; border-radius: 0;
+        }
+    }
+    .ai-md { white-space: normal; }
+    .ai-md-p { margin: 0 0 8px; }
+    .ai-md-p:last-child { margin-bottom: 0; }
+    .ai-md-h { margin: 12px 0 6px; font-size: 1rem; color: #0a0f1e; }
+    .ai-md-h:first-child { margin-top: 0; }
+    .ai-md-list { margin: 4px 0 8px; padding-right: 20px; }
+    .ai-md-list li { margin-bottom: 3px; }
+    .ai-md-hr { border: none; border-top: 1px solid #ddd2b2; margin: 10px 0; }
+    .ai-md code {
+        background: #fff; border: 1px solid #e3d5ae; border-radius: 5px;
+        padding: 0 5px; font-size: .85em; direction: ltr; unicode-bidi: embed;
+    }
+    .ai-md-table-wrap { overflow-x: auto; margin: 8px 0; }
+    .ai-md-table { border-collapse: collapse; width: 100%; font-size: .88rem; background: #fff; }
+    .ai-md-table th, .ai-md-table td {
+        border: 1px solid #e3d5ae; padding: 6px 9px; text-align: right; white-space: nowrap;
+    }
+    .ai-md-table th { background: #0a0f1e; color: #f5ecd2; font-weight: 700; }
+    .ai-md-table tbody tr:nth-child(even) { background: #fdf6e0; }
     .ai-messages {
         flex: 1; overflow-y: auto; padding: 14px;
         display: flex; flex-direction: column; gap: 10px;
@@ -154,6 +210,7 @@
 
     private bool _available;
     private bool _open;
+    private bool _expanded;
     private bool _busy;
     private string _question = string.Empty;
     private string? _error;

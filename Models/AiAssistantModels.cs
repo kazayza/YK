@@ -80,4 +80,43 @@ namespace YKCoatings.Models
         public string? ErrorMessage { get; set; }
         public string? ProviderUsed { get; set; }
     }
+
+    /// <summary>صف في سجل أسئلة المساعد كما يظهر للإدارة.</summary>
+    public sealed class AiQuestionLogRowDto
+    {
+        public int LogID { get; set; }
+        public DateTime CreatedDate { get; set; }
+        public int UserID { get; set; }
+        public string UserName { get; set; } = string.Empty;
+        public string Question { get; set; } = string.Empty;
+        public string? AnswerText { get; set; }
+        public string? ToolsCalled { get; set; }
+        public string? ProviderUsed { get; set; }
+        public string? ModelUsed { get; set; }
+        public bool Success { get; set; }
+        public string? ErrorMessage { get; set; }
+    }
+
+    public sealed class AiQuestionLogFilterDto
+    {
+        public int? UserID { get; set; }
+        public DateTime? DateFrom { get; set; }
+        public DateTime? DateTo { get; set; }
+        public string? Search { get; set; }
+        public bool? Success { get; set; }
+        public int Page { get; set; } = 1;
+        public int PageSize { get; set; } = 20;
+    }
+
+    public sealed class AiQuestionLogResultDto
+    {
+        public List<AiQuestionLogRowDto> Rows { get; set; } = new();
+        public int TotalCount { get; set; }
+    }
+
+    public sealed class AiLogUserDto
+    {
+        public int UserID { get; set; }
+        public string FullName { get; set; } = string.Empty;
+    }
 }

@@ -1,0 +1,812 @@
+@page "/reports/executive"
+@using YKCoatings.Models
+@inject ReportService ReportService
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<ExecutiveDashboard> Logger
+@implements IAsyncDisposable
+
+<PageTitle>لوحة القيادة التنفيذية</PageTitle>
+
+@if (!UserSession.IsLoggedIn)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>يجب تسجيل الدخول</h4></div>
+}
+else if (isCheckingPermission)
+{
+    <div class="loading-luxury" dir="rtl"><div class="loader-luxury"></div><p>جاري التحقق من الصلاحية...</p></div>
+}
+else if (!canView)
+{
+    <div class="no-access-luxury" dir="rtl">
+        <h4>لا توجد صلاحية لعرض لوحة القيادة التنفيذية</h4>
+        <p>اطلب من مدير النظام منحك صلاحية «عرض» على «لوحة القيادة التنفيذية» (SCR_RPT_EXEC) من شاشة إدارة الصلاحيات.</p>
+        <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>عودة إلى مركز التقارير</button>
+    </div>
+}
+else
+{
+    <div class="exec" dir="rtl">
+        <header class="exec-topbar">
+            <div class="exec-brand">
+                <div class="exec-mark">YK</div>
+                <div>
+                    <h1>لوحة القيادة التنفيذية</h1>
+                    <p>مصنع الدهانات — نظرة شاملة على الأداء والسيولة والتشغيل</p>
+                </div>
+            </div>
+            <div class="exec-spacer"></div>
+            <nav class="exec-pills" aria-label="فترة اللوحة">
+                <button class="@(preset == "today" ? "active" : "")" @onclick='() => SetPresetAsync("today")'>اليوم</button>
+                <button class="@(preset == "month" ? "active" : "")" @onclick='() => SetPresetAsync("month")'>هذا الشهر</button>
+                <button class="@(preset == "quarter" ? "active" : "")" @onclick='() => SetPresetAsync("quarter")'>هذا الربع</button>
+                <button class="@(preset == "year" ? "active" : "")" @onclick='() => SetPresetAsync("year")'>هذا العام</button>
+                <button class="@(preset == "custom" ? "active" : "")" @onclick='() => SetPresetAsync("custom")'>مخصص</button>
+            </nav>
+            <label class="exec-compare">
+                <input type="checkbox" @bind="compare" />
+                <span class="exec-switch"></span>
+                مقارنة بالفترة السابقة
+            </label>
+            <div class="exec-updated">
+                آخر تحديث<br />
+                <b>@(data is null ? "—" : data.UpdatedAt.ToString("dd MMMM yyyy — hh:mm tt", ArabicCulture))</b>
+            </div>
+        </header>
+
+        @if (preset == "custom")
+        {
+            <div class="exec-custom">
+                <label>من <input type="date" @bind="customFrom" /></label>
+                <label>إلى <input type="date" @bind="customTo" /></label>
+                <button @onclick="ApplyCustomAsync" disabled="@isLoading">تطبيق الفترة</button>
+                @if (data is not null)
+                {
+                    <span>الفترة الحالية: @data.From.ToString("yyyy-MM-dd") إلى @data.To.ToString("yyyy-MM-dd")</span>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(loadError))
+        {
+            <div class="exec-error" role="alert">
+                <span>@loadError</span>
+                <button @onclick="LoadAsync">إعادة المحاولة</button>
+            </div>
+        }
+        else if (isLoading && data is null)
+        {
+            <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري تحميل لوحة القيادة...</p></div>
+        }
+        else if (data is not null)
+        {
+            <section class="exec-kpis">
+                @foreach (var kpi in data.Kpis)
+                {
+                    <div class="exec-kpi">
+                        <div class="exec-kpi-head">
+                            <span class="exec-kpi-label">@kpi.Label</span>
+                            <span class="exec-kpi-icon">@Icon(kpi.Key)</span>
+                        </div>
+                        @if (kpi.Locked)
+                        {
+                            <div class="exec-kpi-locked">غير متاح بصلاحيتك</div>
+                        }
+                        else
+                        {
+                            <div class="exec-kpi-value">
+                                <span class="exec-num">@FormatKpi(kpi)</span>
+                                @if (!string.IsNullOrWhiteSpace(kpi.Unit))
+                                {
+                                    <small>@kpi.Unit</small>
+                                }
+                            </div>
+                            <div class="exec-kpi-foot">
+                                @if (compare && kpi.Delta.HasValue)
+                                {
+                                    <span class="exec-chip @DeltaClass(kpi)">@DeltaText(kpi)</span>
+                                    <span class="exec-vs">مقابل الفترة السابقة</span>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(kpi.Hint))
+                                {
+                                    <span class="exec-chip flat">@kpi.Hint</span>
+                                }
+                                else if (compare)
+                                {
+                                    <span class="exec-chip flat">— لا مقارنة</span>
+                                }
+                            </div>
+                            <div class="exec-spark" id="exec-spark-@kpi.Key"></div>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="exec-grid">
+                <div class="exec-card span8">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>المبيعات مقابل المشتريات</h2>
+                            <p class="exec-sub">آخر 12 شهرًا — أعمدة للمشتريات وخط للمبيعات (ج.م)</p>
+                        </div>
+                        <div class="exec-legend">
+                            @if (data.CanSales)
+                            {
+                                <span><span class="exec-dot" style="background:#0A0F1E"></span>المبيعات</span>
+                            }
+                            @if (data.CanPurchases)
+                            {
+                                <span><span class="exec-dot" style="background:#D4AF37"></span>المشتريات</span>
+                            }
+                        </div>
+                    </div>
+                    @if (!data.CanSales && !data.CanPurchases)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else
+                    {
+                        <div class="exec-chart-wrap">
+                            <div id="exec-combo"></div>
+                            @if (ComboIsEmpty)
+                            {
+                                <div class="exec-empty">لا مبيعات ولا مشتريات معتمدة في آخر 12 شهرًا</div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span4">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>أعمار ذمم الموردين</h2>
+                            <p class="exec-sub">
+                                @if (data.CanSupplierAging)
+                                {
+                                    <span>الإجمالي <span class="exec-num">@Money(data.SupplierAging.Total)</span> ج.م</span>
+                                }
+                                @if (data.CanCustomerAging)
+                                {
+                                    <span> — ذمم العملاء <span class="exec-num">@Money(data.CustomerAging.Total)</span> ج.م</span>
+                                    @if (data.CustomerAging.Overdue > 0)
+                                    {
+                                        <span> (متأخر <span class="exec-num">@Money(data.CustomerAging.Overdue)</span>)</span>
+                                    }
+                                }
+                            </p>
+                        </div>
+                    </div>
+                    @if (!data.CanSupplierAging)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else
+                    {
+                        <div class="exec-chart-wrap">
+                            <div id="exec-aging"></div>
+                            @if (data.SupplierAging.Total == 0)
+                            {
+                                <div class="exec-empty">لا ذمم موردين غير مسددة</div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span7">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>التدفق النقدي</h2>
+                            <p class="exec-sub">المقبوضات والمدفوعات الأسبوعية — آخر 12 أسبوعًا (ج.م)</p>
+                        </div>
+                        <div class="exec-legend">
+                            <span><span class="exec-dot" style="background:#059669"></span>مقبوضات</span>
+                            <span><span class="exec-dot" style="background:#dc2626"></span>مدفوعات</span>
+                        </div>
+                    </div>
+                    @if (!data.CanCash)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else
+                    {
+                        <div class="exec-chart-wrap">
+                            <div id="exec-cashflow"></div>
+                            @if (CashflowIsEmpty)
+                            {
+                                <div class="exec-empty">لا سندات قبض أو صرف معتمدة في آخر 12 أسبوعًا</div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span5">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>تحقيق هدف مبيعات @data.SalesTarget.MonthLabel</h2>
+                            <p class="exec-sub">
+                                @if (data.CanSales && data.SalesTarget.MonthlyTarget > 0)
+                                {
+                                    <span>الهدف الشهري <span class="exec-num">@Money(data.SalesTarget.MonthlyTarget)</span> ج.م</span>
+                                }
+                                else
+                                {
+                                    <span>الهدف الشهري للمبيعات</span>
+                                }
+                            </p>
+                        </div>
+                    </div>
+                    @if (!data.CanSales)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else if (data.SalesTarget.MonthlyTarget <= 0)
+                    {
+                        <div class="exec-goal-unset">
+                            <p>حدد هدف المبيعات الشهري من الإعدادات</p>
+                            <span>الإعداد: ExecSalesTargetMonthly في تبويب «النظام»</span>
+                        </div>
+                        <div class="exec-goal-stats">
+                            <div><div class="v exec-num">@Money(data.SalesTarget.Achieved)</div><div class="l">محقق هذا الشهر</div></div>
+                            <div><div class="v exec-num">@data.SalesTarget.DaysRemaining</div><div class="l">يومًا متبقيًا</div></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div id="exec-goal"></div>
+                        <div class="exec-goal-stats">
+                            <div><div class="v exec-num">@Money(data.SalesTarget.Achieved)</div><div class="l">المحقق حتى الآن</div></div>
+                            <div><div class="v exec-num">@Money(data.SalesTarget.Remaining)</div><div class="l">المتبقي للهدف</div></div>
+                            <div><div class="v exec-num">@data.SalesTarget.DaysRemaining</div><div class="l">يومًا متبقيًا</div></div>
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span5">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>أعلى 5 أصناف مبيعًا</h2>
+                            <p class="exec-sub">في الفترة المختارة — بصافي قيمة المبيعات (ج.م)</p>
+                        </div>
+                    </div>
+                    @if (!data.CanSalesItem)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else if (data.TopItems.Count == 0)
+                    {
+                        <div class="exec-locked">لا مبيعات أصناف في الفترة</div>
+                    }
+                    else
+                    {
+                        <div id="exec-topitems"></div>
+                    }
+                </div>
+
+                <div class="exec-card span4">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>تنبيهات تحتاج انتباهك</h2>
+                            <p class="exec-sub">مرتبة حسب الأهمية</p>
+                        </div>
+                    </div>
+
+                    @if (!data.CanReorder)
+                    {
+                        <div class="exec-alert blue">
+                            <div><b>أصناف تحت حد إعادة الطلب</b><p>غير متاح بصلاحيتك</p></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exec-alert @(data.Alerts.ReorderCount > 0 ? "red" : "blue")">
+                            <div class="exec-badge">@AlertIcon("warn")</div>
+                            <div>
+                                <b>أصناف تحت حد إعادة الطلب</b>
+                                <p>@ReorderDetail</p>
+                            </div>
+                            <div class="exec-count exec-num">@data.Alerts.ReorderCount</div>
+                        </div>
+                    }
+
+                    @if (!data.CanSupplierAging && !data.CanCustomerAging)
+                    {
+                        <div class="exec-alert blue">
+                            <div><b>ذمم متأخرة</b><p>غير متاح بصلاحيتك</p></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exec-alert @(OverdueTotal > 0 ? (data.SupplierAging.Over90 + data.CustomerAging.Over90 > 0 ? "red" : "amber") : "blue")">
+                            <div class="exec-badge">@AlertIcon("clock")</div>
+                            <div>
+                                <b>ذمم متأخرة عن الاستحقاق</b>
+                                <p>@OverdueDetail</p>
+                            </div>
+                            <div class="exec-count exec-num">@CompactMoney(OverdueTotal)</div>
+                        </div>
+                    }
+
+                    @if (!data.CanPending)
+                    {
+                        <div class="exec-alert blue">
+                            <div><b>مستندات بانتظار الاعتماد</b><p>غير متاح بصلاحيتك</p></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exec-alert @(data.Alerts.PendingCount > 0 ? "amber" : "blue")">
+                            <div class="exec-badge">@AlertIcon("doc")</div>
+                            <div>
+                                <b>مستندات بانتظار الاعتماد</b>
+                                <p>@(data.Alerts.PendingCount > 0 ? data.Alerts.PendingDetail : "لا مستندات معلقة حاليًا")</p>
+                            </div>
+                            <div class="exec-count exec-num">@data.Alerts.PendingCount</div>
+                        </div>
+                    }
+
+                    @if (!data.CanCheques)
+                    {
+                        <div class="exec-alert blue">
+                            <div><b>شيكات مستحقة خلال 7 أيام</b><p>غير متاح بصلاحيتك</p></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exec-alert @(data.Alerts.ChequesDueCount > 0 ? "amber" : "blue")">
+                            <div class="exec-badge">@AlertIcon("cheque")</div>
+                            <div>
+                                <b>شيكات مستحقة خلال 7 أيام</b>
+                                <p>@(data.Alerts.ChequesDueCount > 0
+                                    ? $"{data.Alerts.ChequesDueCount} شيكًا مفتوحًا بقيمة {Money(data.Alerts.ChequesDueAmount)} ج.م"
+                                    : "لا شيكات مستحقة قريبًا")</p>
+                            </div>
+                            <div class="exec-count exec-num">@data.Alerts.ChequesDueCount</div>
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span3">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>توزيع المشتريات</h2>
+                            <p class="exec-sub">حسب تصنيف الصنف — في الفترة المختارة</p>
+                        </div>
+                    </div>
+                    @if (!data.CanPurchaseItem)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else if (data.PurchaseMix.Count == 0)
+                    {
+                        <div class="exec-locked">لا مشتريات أصناف في الفترة</div>
+                    }
+                    else
+                    {
+                        <div id="exec-mix"></div>
+                    }
+                </div>
+
+                <div class="exec-card span8">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>أحدث المستندات</h2>
+                            <p class="exec-sub">آخر الحركات المسجلة في النظام</p>
+                        </div>
+                    </div>
+                    @if (!data.CanLatestDocuments)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else if (data.LatestDocuments.Count == 0)
+                    {
+                        <div class="exec-locked">لا مستندات مسجلة بعد</div>
+                    }
+                    else
+                    {
+                        <div class="exec-table-wrap">
+                            <table class="exec-table">
+                                <thead>
+                                    <tr><th>المستند</th><th>الطرف</th><th>التاريخ</th><th>القيمة (ج.م)</th><th>الحالة</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var doc in data.LatestDocuments)
+                                    {
+                                        <tr>
+                                            <td>
+                                                @doc.DocType
+                                                <span class="exec-doc-number exec-num">@doc.Number</span>
+                                            </td>
+                                            <td>@doc.Party</td>
+                                            <td class="exec-num">@doc.DocDate.ToString("yyyy-MM-dd")</td>
+                                            <td class="exec-amount exec-num">@(doc.Amount.HasValue ? Money(doc.Amount.Value) : "—")</td>
+                                            <td><span class="exec-st @doc.StatusKind">@doc.Status</span></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+
+                <div class="exec-card span4">
+                    <div class="exec-chead">
+                        <div>
+                            <h2>أعلى العملاء</h2>
+                            <p class="exec-sub">في الفترة المختارة — بصافي المبيعات (ج.م)</p>
+                        </div>
+                    </div>
+                    @if (!data.CanSales)
+                    {
+                        <div class="exec-locked">غير متاح بصلاحيتك</div>
+                    }
+                    else if (data.TopCustomers.Count == 0)
+                    {
+                        <div class="exec-locked">لا مبيعات عملاء في الفترة</div>
+                    }
+                    else
+                    {
+                        <div id="exec-topcust"></div>
+                    }
+                </div>
+            </section>
+
+            <p class="exec-foot">
+                الأرقام من المستندات المعتمدة فقط وبالعملة المحلية، صافية بعد المرتجعات المعتمدة.
+                الذمم والنقدية أرصدة حالية، وأعمار الذمم بالمتبقي على الفواتير المعتمدة غير المسددة.
+                التدفق النقدي من سندات القبض والصرف المعتمدة دون التحويلات الداخلية بين الخزائن.
+                كل عنصر يظهر بحسب صلاحية تقريره المصدر.
+            </p>
+        }
+    </div>
+}
+
+<style>
+    .exec{--navy:var(--yk-black2);--navy2:var(--yk-black3);--slate:var(--yk-text-2);--ink:var(--yk-text);--gold:var(--yk-gold);
+        --bg:var(--yk-bg);--line:var(--yk-border);--green:var(--yk-success);--red:var(--yk-danger);--amber:var(--yk-warning);
+        --shadow:0 2px 6px rgba(0,0,0,.05),0 14px 34px -18px rgba(0,0,0,.22);
+        font-family:'Tajawal',sans-serif;background:var(--bg);color:var(--ink);
+        font-variant-numeric:tabular-nums;border-radius:16px;padding:22px 26px 30px;max-width:1600px;margin:0 auto}
+    .exec-num{direction:ltr;unicode-bidi:embed}
+    .exec-topbar{background:linear-gradient(135deg,var(--yk-black) 0%,var(--yk-black2) 50%,var(--yk-black3) 100%);
+        border:1px solid var(--yk-border-gold);border-radius:16px;color:#fff;padding:18px 24px;display:flex;align-items:center;flex-wrap:wrap;
+        gap:18px 22px;box-shadow:0 8px 32px rgba(0,0,0,.25);position:relative;overflow:hidden}
+    .exec-topbar::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;
+        background:linear-gradient(90deg,transparent,var(--yk-gold),transparent);opacity:.8;pointer-events:none}
+    .exec-topbar::after{content:"";position:absolute;inset-inline-end:-70px;top:-90px;width:260px;height:260px;
+        border-radius:50%;background:radial-gradient(circle,rgba(212,175,55,.28),transparent 65%);pointer-events:none}
+    .exec-brand{display:flex;align-items:center;gap:14px;z-index:1}
+    .exec-mark{width:46px;height:46px;border-radius:12px;background:linear-gradient(145deg,var(--yk-gold-light),var(--gold));
+        display:grid;place-items:center;font-weight:900;color:var(--navy);font-size:19px;letter-spacing:.5px}
+    .exec-brand h1{color:var(--yk-gold-soft);font-size:23px;font-weight:800;line-height:1.15;margin:0}
+    .exec-brand p{font-size:12.5px;color:#8B95A5;font-weight:500;margin:2px 0 0}
+    .exec-spacer{flex:1}
+    .exec-pills{display:flex;flex-wrap:wrap;background:rgba(212,175,55,.10);border:1px solid rgba(212,175,55,.15);
+        border-radius:999px;padding:4px;gap:2px;z-index:1}
+    .exec-pills button{font-family:inherit;border:0;background:transparent;color:var(--yk-gold-soft);font-size:13.5px;
+        font-weight:700;padding:7px 16px;border-radius:999px;cursor:pointer}
+    .exec-pills button.active{background:var(--gold);color:var(--navy)}
+    .exec-compare{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;color:var(--yk-gold-soft);z-index:1;cursor:pointer}
+    .exec-compare input{position:absolute;opacity:0;pointer-events:none}
+    .exec-switch{width:42px;height:23px;border-radius:999px;background:rgba(255,255,255,.25);position:relative;flex:none;transition:.2s}
+    .exec-switch::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:17px;height:17px;
+        border-radius:50%;background:#fff;transition:.2s}
+    .exec-compare input:checked + .exec-switch{background:var(--gold)}
+    .exec-compare input:checked + .exec-switch::after{transform:translateX(-19px)}
+    .exec-updated{font-size:12px;color:#8B95A5;font-weight:500;z-index:1;text-align:end;line-height:1.5}
+    .exec-updated b{color:var(--yk-gold-soft)}
+    .exec-custom{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px;background:#fff;
+        border:1px solid var(--line);border-radius:14px;padding:12px 16px;box-shadow:var(--shadow);
+        font-size:13px;font-weight:700;color:var(--slate)}
+    .exec-custom input{height:38px;border:1.5px solid var(--line);border-radius:10px;padding:0 10px;
+        font-family:'Tajawal';font-size:13px;margin-inline-start:6px}
+    .exec-custom button{font-family:inherit;border:0;border-radius:10px;background:var(--navy2);color:#fff;
+        font-weight:800;font-size:13px;padding:9px 18px;cursor:pointer}
+    .exec-custom button:disabled{opacity:.55;cursor:wait}
+    .exec-error{display:flex;align-items:center;gap:14px;margin-top:16px;background:var(--yk-danger-soft);color:var(--yk-danger);
+        border:1px solid rgba(220,38,38,.25);border-radius:14px;padding:14px 18px;font-weight:700;font-size:14px}
+    .exec-error button{font-family:inherit;border:0;border-radius:9px;background:var(--red);color:#fff;
+        font-weight:800;padding:7px 16px;cursor:pointer}
+    .exec-kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;margin-top:18px}
+    .exec-kpi{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);
+        padding:16px 18px 8px;position:relative;overflow:hidden;min-height:142px}
+    .exec-kpi::before{content:"";position:absolute;top:0;inset-inline:0;height:3px;
+        background:linear-gradient(90deg,var(--gold),var(--yk-gold-light))}
+    .exec-kpi-head{display:flex;align-items:center;justify-content:space-between}
+    .exec-kpi-label{font-size:13px;font-weight:700;color:var(--slate)}
+    .exec-kpi-icon{width:32px;height:32px;border-radius:9px;background:var(--yk-gold-10);color:var(--yk-gold-dark);
+        display:grid;place-items:center}
+    .exec-kpi-icon svg{width:17px;height:17px}
+    .exec-kpi-value{font-size:27px;font-weight:900;color:var(--navy);margin-top:4px;line-height:1.1;white-space:nowrap}
+    .exec-kpi-value small{font-size:12.5px;font-weight:700;color:var(--slate)}
+    .exec-kpi-locked{font-size:15px;font-weight:800;color:var(--yk-text-3);margin-top:22px}
+    .exec-kpi-foot{display:flex;align-items:center;gap:8px;margin-top:5px;min-height:22px}
+    .exec-chip{font-size:11.5px;font-weight:800;border-radius:999px;padding:2px 9px;white-space:nowrap}
+    .exec-chip.up{background:var(--yk-success-soft);color:var(--yk-success)}
+    .exec-chip.down{background:var(--yk-danger-soft);color:var(--yk-danger)}
+    .exec-chip.flat{background:var(--bg);color:var(--slate)}
+    .exec-vs{font-size:11.5px;color:var(--yk-text-3);font-weight:500}
+    .exec-spark{margin:4px -6px 0;min-height:44px}
+    .exec-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-top:16px}
+    .exec-card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);
+        padding:18px 20px 12px;min-width:0}
+    .exec-card h2{font-size:16px;font-weight:800;color:var(--navy);margin:0}
+    .exec-sub{font-size:12px;color:var(--yk-text-3);font-weight:500;margin:1px 0 0}
+    .exec-chead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px}
+    .exec-legend{display:flex;gap:16px;font-size:12.5px;font-weight:700;color:var(--slate);padding-top:4px;white-space:nowrap}
+    .exec-dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}
+    .exec .span8{grid-column:span 8}.exec .span7{grid-column:span 7}.exec .span5{grid-column:span 5}
+    .exec .span4{grid-column:span 4}.exec .span3{grid-column:span 3}
+    .exec-chart-wrap{position:relative}
+    .exec-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+        color:var(--yk-text-3);font-weight:800;font-size:14px;background:rgba(255,255,255,.72);padding:20px}
+    .exec-locked{display:grid;place-items:center;min-height:180px;color:var(--yk-text-3);font-weight:800;font-size:14px;text-align:center;padding:20px}
+    .exec-goal-unset{display:grid;place-items:center;min-height:190px;text-align:center;padding:20px}
+    .exec-goal-unset p{font-size:17px;font-weight:900;color:var(--navy);margin:0 0 6px}
+    .exec-goal-unset span{font-size:12.5px;color:var(--yk-text-3);font-weight:600}
+    .exec-goal-stats{display:flex;justify-content:space-around;text-align:center;padding:2px 0 8px;gap:10px}
+    .exec-goal-stats .v{font-size:19px;font-weight:900;color:var(--navy)}
+    .exec-goal-stats .l{font-size:11.5px;color:var(--yk-text-3);font-weight:700}
+    .exec-alert{display:flex;gap:12px;align-items:flex-start;padding:11px 12px;border-radius:11px;margin-top:9px}
+    .exec-alert.red{background:var(--yk-danger-soft)}.exec-alert.amber{background:var(--yk-warning-soft)}.exec-alert.blue{background:var(--yk-info-soft)}
+    .exec-badge{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#fff}
+    .exec-alert.red .exec-badge{background:var(--red)}
+    .exec-alert.amber .exec-badge{background:var(--amber)}
+    .exec-alert.blue .exec-badge{background:var(--yk-info)}
+    .exec-badge svg{width:17px;height:17px}
+    .exec-alert b{font-size:14px;color:var(--ink)}
+    .exec-alert p{font-size:12.5px;color:var(--slate);font-weight:500;line-height:1.55;margin:0}
+    .exec-count{margin-inline-start:auto;font-size:20px;font-weight:900;color:var(--navy)}
+    .exec-table-wrap{overflow-x:auto}
+    .exec-table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:640px}
+    .exec-table th{font-size:11.5px;color:var(--yk-text-3);font-weight:800;text-align:start;padding:8px 10px;
+        border-bottom:1.5px solid var(--line)}
+    .exec-table td{padding:9px 10px;border-bottom:1px solid #f0ead9;font-weight:500}
+    .exec-table tr:last-child td{border-bottom:0}
+    .exec-doc-number{display:block;font-size:11.5px;color:var(--yk-text-3);font-weight:700}
+    .exec-st{font-size:11px;font-weight:800;border-radius:999px;padding:2px 10px;white-space:nowrap}
+    .exec-st.ok{background:var(--yk-success-soft);color:var(--yk-success)}
+    .exec-st.wait{background:var(--yk-warning-soft);color:var(--yk-warning)}
+    .exec-st.info{background:var(--yk-info-soft);color:var(--yk-info)}
+    .exec-st.bad{background:var(--yk-danger-soft);color:var(--yk-danger)}
+    .exec-amount{font-weight:800;color:var(--navy)}
+    .exec-foot{margin-top:16px;font-size:12px;color:var(--yk-text-3);font-weight:500;text-align:center;line-height:1.8}
+    .exec .apexcharts-tooltip{font-family:'Tajawal',sans-serif!important;direction:rtl}
+    @@media (max-width:1400px){.exec-kpis{grid-template-columns:repeat(3,1fr)}}
+    @@media (max-width:1100px){
+        .exec .span8,.exec .span7,.exec .span5,.exec .span4,.exec .span3{grid-column:span 12}
+    }
+    @@media (max-width:760px){
+        .exec{padding:14px 12px 22px}
+        .exec-kpis{grid-template-columns:repeat(2,1fr)}
+        .exec-topbar{padding:16px}
+        .exec-brand h1{font-size:20px}
+        .exec-pills{order:3;width:100%;justify-content:center}
+        .exec-updated{text-align:start}
+    }
+    @@media (max-width:480px){.exec-kpis{grid-template-columns:1fr}}
+</style>
+
+@code {
+    private static readonly System.Globalization.CultureInfo ArabicCulture =
+        System.Globalization.CultureInfo.GetCultureInfo("ar-EG");
+
+    private bool isCheckingPermission = true;
+    private bool canView;
+    private bool isLoading;
+    private string loadError = "";
+    private string preset = "month";
+    private bool compare = true;
+    private DateTime customFrom = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime customTo = DateTime.Today;
+    private ExecutiveDashboardDto? data;
+    private IJSObjectReference? module;
+    private bool needsRender;
+
+    private bool ComboIsEmpty => data is not null
+        && data.MonthlySales.All(v => v == 0)
+        && data.MonthlyPurchases.All(v => v == 0);
+
+    private bool CashflowIsEmpty => data is not null
+        && data.CashReceipts.All(v => v == 0)
+        && data.CashPayments.All(v => v == 0);
+
+    private decimal OverdueTotal => data is null
+        ? 0
+        : (data.CanSupplierAging ? data.SupplierAging.Overdue : 0)
+          + (data.CanCustomerAging ? data.CustomerAging.Overdue : 0);
+
+    private string ReorderDetail
+    {
+        get
+        {
+            if (data is null || data.Alerts.ReorderCount == 0)
+                return "لا أصناف تحت حد إعادة الطلب";
+            var parts = data.Alerts.TopShortages.Select(s =>
+                $"{s.ItemName} بنقص {s.Shortage:#,##0.###}{(string.IsNullOrWhiteSpace(s.UnitName) ? "" : " " + s.UnitName)}");
+            return "أكبر نقص: " + string.Join("، ثم ", parts);
+        }
+    }
+
+    private string OverdueDetail
+    {
+        get
+        {
+            if (data is null || OverdueTotal == 0)
+                return "لا ذمم متأخرة عن الاستحقاق";
+            var parts = new List<string>();
+            if (data.CanSupplierAging && data.SupplierAging.Overdue > 0)
+                parts.Add($"موردون {Money(data.SupplierAging.Overdue)} ج.م");
+            if (data.CanCustomerAging && data.CustomerAging.Overdue > 0)
+                parts.Add($"عملاء {Money(data.CustomerAging.Overdue)} ج.م");
+            return string.Join(" — ", parts) + " — راجع مواعيد السداد والتحصيل";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSession.IsLoggedIn)
+        {
+            isCheckingPermission = false;
+            return;
+        }
+        try
+        {
+            if (!PermissionService.IsLoaded)
+                await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+            canView = PermissionService.CanView("SCR_RPT_EXEC");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load executive dashboard permission.");
+            canView = false;
+        }
+        finally
+        {
+            isCheckingPermission = false;
+        }
+
+        if (canView)
+            await LoadAsync();
+    }
+
+    private async Task SetPresetAsync(string value)
+    {
+        preset = value;
+        if (value != "custom")
+            await LoadAsync();
+    }
+
+    private async Task ApplyCustomAsync() => await LoadAsync();
+
+    private (DateTime From, DateTime To) PeriodDates()
+    {
+        var today = DateTime.Today;
+        return preset switch
+        {
+            "today" => (today, today),
+            "quarter" => (new DateTime(today.Year, ((today.Month - 1) / 3) * 3 + 1, 1), today),
+            "year" => (new DateTime(today.Year, 1, 1), today),
+            "custom" => (customFrom.Date, customTo.Date),
+            _ => (new DateTime(today.Year, today.Month, 1), today)
+        };
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!canView || isLoading) return;
+        isLoading = true;
+        loadError = "";
+        StateHasChanged();
+        try
+        {
+            var (from, to) = PeriodDates();
+            data = await ReportService.GetExecutiveDashboardAsync(from, to);
+            needsRender = true;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            loadError = ex.Message;
+        }
+        catch (ArgumentException ex)
+        {
+            loadError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Executive dashboard failed to load.");
+            loadError = "تعذر تحميل لوحة القيادة. أعد المحاولة، وإن تكرر الخطأ أبلغ مدير النظام.";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!needsRender || data is null) return;
+        needsRender = false;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/executive-dashboard.js?v=20261219");
+            await module.InvokeVoidAsync("renderExecutiveDashboard", data);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Executive dashboard charts failed to render.");
+            loadError = "حُمّلت الأرقام وتعذر رسم المخططات. حدّث الصفحة (Ctrl+F5).";
+            StateHasChanged();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            try
+            {
+                await module.InvokeVoidAsync("disposeExecutiveDashboard");
+                await module.DisposeAsync();
+            }
+            catch
+            {
+                // الدائرة أغلقت أو التنقل اكتمل؛ لا شيء آخر يلزم.
+            }
+        }
+    }
+
+    private static string Money(decimal value) => value.ToString("#,##0");
+
+    private static string CompactMoney(decimal value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000m) return (value / 1_000_000m).ToString("0.#") + "M";
+        if (abs >= 1_000m) return (value / 1_000m).ToString("0") + "K";
+        return Money(value);
+    }
+
+    private static string FormatKpi(ExecutiveKpiDto kpi) => kpi.Key switch
+    {
+        "margin" => kpi.Value.ToString("0.0"), // % من Unit وحدها
+        "production" => kpi.Value.ToString("#,##0.###"),
+        _ => Money(kpi.Value)
+    };
+
+    private static string DeltaClass(ExecutiveKpiDto kpi)
+    {
+        if (!kpi.Delta.HasValue || kpi.Delta.Value == 0) return "flat";
+        var positive = kpi.Delta.Value > 0;
+        return positive != kpi.InvertDelta ? "up" : "down";
+    }
+
+    private static string DeltaText(ExecutiveKpiDto kpi)
+    {
+        if (!kpi.Delta.HasValue) return "—";
+        var arrow = kpi.Delta.Value > 0 ? "▲" : kpi.Delta.Value < 0 ? "▼" : "—";
+        var unit = kpi.DeltaIsPoints ? " نقطة" : "%";
+        return $"{arrow} {Math.Abs(kpi.Delta.Value):0.0}{unit}";
+    }
+
+    private static MarkupString Icon(string key) => new(key switch
+    {
+        "sales" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M3 17l6-6 4 4 8-8\"/><path d=\"M15 7h6v6\"/></svg>",
+        "purchases" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><circle cx=\"9\" cy=\"20\" r=\"1.6\"/><circle cx=\"17\" cy=\"20\" r=\"1.6\"/><path d=\"M3 3h2l2.5 12h10L20 7H6\"/></svg>",
+        "cash" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><rect x=\"3\" y=\"6\" width=\"18\" height=\"12\" rx=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>",
+        "receivables" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5\"/><path d=\"M17 11l2 2 4-4\"/></svg>",
+        "payables" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M3 8l9-5 9 5v8l-9 5-9-5z\"/><path d=\"M3 8l9 5 9-5M12 13v8\"/></svg>",
+        "production" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M3 21h18M5 21V10l5 3v-3l5 3V5h4v16\"/></svg>",
+        _ => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M19 5L5 19\"/><circle cx=\"7.5\" cy=\"7.5\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16.5\" r=\"2.5\"/></svg>"
+    });
+
+    private static MarkupString AlertIcon(string key) => new(key switch
+    {
+        "clock" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 3\"/></svg>",
+        "doc" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M6 3h9l4 4v14H6z\"/><path d=\"M15 3v4h4\"/></svg>",
+        "cheque" => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><rect x=\"3\" y=\"6\" width=\"18\" height=\"13\" rx=\"2\"/><path d=\"M3 10h18\"/></svg>",
+        _ => "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\"><path d=\"M12 3 2 20h20L12 3z\"/><path d=\"M12 10v4M12 17.5v.5\"/></svg>"
+    });
+}

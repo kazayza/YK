@@ -1,4 +1,4 @@
-﻿namespace YKCoatings.Helpers
+namespace YKCoatings.Helpers
 {
     public static class ModuleRouteHelper
     {
@@ -107,6 +107,7 @@
                 "SCR_ROLES"    => "/roles",
                 "SCR_AUDIT"    => "/audit-log",
                 "SCR_LOGINLOG" => "/login-history",
+                "SCR_AI_LOG"   => "/ai/question-log",
                 //"SCR_BACKUP"   => "/backup",
                 //"SCR_SYSSET"   => "/system-settings",
 
@@ -143,6 +144,7 @@
                 "SCR_RPT_LEAVES" => "/reports/leaves",
                 "SCR_RPT_PENALTIES" => "/reports/penalties",
                 "SCR_RPT_KPI" => "/reports/kpi",
+                "SCR_RPT_EXEC" => "/reports/executive",
 
                 _ => $"/module/{moduleCode}"
             };

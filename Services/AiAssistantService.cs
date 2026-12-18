@@ -12,6 +12,7 @@ namespace YKCoatings.Services
     public sealed class AiAssistantService : BaseDbService
     {
         public const string ModuleCode = "SCR_AI";
+        public const string LogModuleCode = "SCR_AI_LOG";
         private const string SettingsModuleCode = "SCR_SETTINGS";
         private const int MaxToolRounds = 3;
         private const string DefaultCloudflareModel = "@cf/qwen/qwen3.8-27b";
@@ -338,6 +339,7 @@ ELSE
             - الوصفات (BOM): من شاشة «الوصفات» تُعرّف تركيبة كل منتج ومكوناته ومراحل إنتاجه، ويمكن نسخ وصفة لصنف آخر أو لأصناف التصنيف نفسه، ولا تظهر الوصفة في أمر التصنيع إلا إذا كانت نشطة وسارية.
             - صرف الخامات: من شاشة «صرف الخامات» يُصرف بأمر تصنيع أو صرفًا مستقلًا بقسم أو مركز تكلفة وسبب صرف، وزر «اعتماد وصرف» يحفظ التعديلات ثم يعتمد ويخصم من المخزون.
             - أرصدة المخزون وبطاقة حركة الصنف من شاشات المخزون، وتقارير تحت حد الطلب والراكد وقريب الانتهاء من مركز التقارير.
+            - أحدث المستندات في النظام عمومًا متاحة لك عبر أدواتك، فلا تطلب اسم عميل أو مورد عند السؤال عنها؛ الاسم يلزم فقط لمستندات طرف بعينه.
             """;
 
         public async Task<AiAnswerDto> AskAsync(string question, IReadOnlyList<AiChatTurn> history)
@@ -379,7 +381,7 @@ ELSE
                     var answer = await RunConversationAsync(
                         provider, apiKey, settings.CloudflareAccountId, model,
                         question, history, toolDefinitions, ctx, toolsCalled);
-                    await LogAsync(question, toolsCalled, provider, true, null);
+                    await LogAsync(question, answer, toolsCalled, provider, model, true, null);
                     return new AiAnswerDto { Success = true, Answer = answer, ProviderUsed = provider };
                 }
                 catch (Exception ex)
@@ -388,7 +390,7 @@ ELSE
                 }
             }
 
-            await LogAsync(question, toolsCalled, null, false, lastError);
+            await LogAsync(question, null, toolsCalled, null, null, false, lastError);
             return new AiAnswerDto
             {
                 Success = false,
@@ -479,29 +481,99 @@ ELSE
             throw new AiProviderUnavailableException("تجاوز المساعد عدد جولات الاستعلام المسموح.");
         }
 
-        private async Task LogAsync(string question, List<string> toolsCalled,
-            string? provider, bool success, string? error)
+        private async Task LogAsync(string question, string? answer, List<string> toolsCalled,
+            string? provider, string? model, bool success, string? error)
         {
+            var parameters = new
+            {
+                UserID = _userSession.UserID,
+                Question = question.Length > 2000 ? question[..2000] : question,
+                // الإجابة كاملة عند النجاح، ونص الخطأ عند الفشل حتى تراه الإدارة في السجل.
+                AnswerText = success ? answer : error,
+                ToolsCalled = toolsCalled.Count == 0 ? null : string.Join(",", toolsCalled.Distinct()),
+                ProviderUsed = provider,
+                ModelUsed = model,
+                Success = success,
+                ErrorMessage = error is { Length: > 500 } ? error[..500] : error
+            };
             try
             {
                 using var connection = CreateConnection();
                 await connection.ExecuteAsync(@"
-INSERT INTO dbo.AiQuestionLog (UserID, Question, ToolsCalled, ProviderUsed, Success, ErrorMessage, CreatedDate)
-VALUES (@UserID, @Question, @ToolsCalled, @ProviderUsed, @Success, @ErrorMessage, GETDATE())",
-                    new
-                    {
-                        UserID = _userSession.UserID,
-                        Question = question.Length > 2000 ? question[..2000] : question,
-                        ToolsCalled = toolsCalled.Count == 0 ? null : string.Join(",", toolsCalled.Distinct()),
-                        ProviderUsed = provider,
-                        Success = success,
-                        ErrorMessage = error is { Length: > 500 } ? error[..500] : error
-                    });
+INSERT INTO dbo.AiQuestionLog (UserID, Question, AnswerText, ToolsCalled, ProviderUsed, ModelUsed, Success, ErrorMessage, CreatedDate)
+VALUES (@UserID, @Question, @AnswerText, @ToolsCalled, @ProviderUsed, @ModelUsed, @Success, @ErrorMessage, GETDATE())",
+                    parameters);
             }
             catch
             {
-                // السجل لا يعطل الإجابة؛ قد لا يكون جدول السجل أُنشئ بعد قبل تشغيل سكربت الإعداد.
+                // قبل تشغيل سكربت الإعداد المحدث قد لا يوجد عمودا الإجابة والنموذج؛
+                // يُحفظ السجل بالصيغة القديمة حتى لا يضيع، ولا يعطل السجل الإجابة أبدًا.
+                try
+                {
+                    using var connection = CreateConnection();
+                    await connection.ExecuteAsync(@"
+INSERT INTO dbo.AiQuestionLog (UserID, Question, ToolsCalled, ProviderUsed, Success, ErrorMessage, CreatedDate)
+VALUES (@UserID, @Question, @ToolsCalled, @ProviderUsed, @Success, @ErrorMessage, GETDATE())",
+                        parameters);
+                }
+                catch { }
             }
+        }
+
+        // ===== سجل الأسئلة (للإدارة) =====
+
+        public async Task<List<AiLogUserDto>> GetLogUsersAsync()
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                LogModuleCode, p => p.CanView, "ليس لديك صلاحية عرض سجل أسئلة المساعد.");
+            using var connection = CreateConnection();
+            var rows = await connection.QueryAsync<AiLogUserDto>(@"
+SELECT DISTINCT u.UserID, u.FullName
+FROM dbo.AiQuestionLog l
+JOIN dbo.SystemUsers u ON u.UserID = l.UserID
+ORDER BY u.FullName");
+            return rows.ToList();
+        }
+
+        public async Task<AiQuestionLogResultDto> GetQuestionLogAsync(AiQuestionLogFilterDto filter)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                LogModuleCode, p => p.CanView, "ليس لديك صلاحية عرض سجل أسئلة المساعد.");
+            var page = Math.Max(1, filter.Page);
+            var pageSize = Math.Clamp(filter.PageSize, 5, 100);
+            var search = string.IsNullOrWhiteSpace(filter.Search)
+                ? null : "%" + filter.Search.Trim()
+                    .Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
+            var parameters = new
+            {
+                filter.UserID,
+                DateFrom = filter.DateFrom?.Date,
+                DateTo = filter.DateTo?.Date.AddDays(1),
+                Search = search,
+                filter.Success,
+                Offset = (page - 1) * pageSize,
+                PageSize = pageSize
+            };
+            const string where = @"
+WHERE (@UserID IS NULL OR l.UserID = @UserID)
+  AND (@DateFrom IS NULL OR l.CreatedDate >= @DateFrom)
+  AND (@DateTo IS NULL OR l.CreatedDate < @DateTo)
+  AND (@Success IS NULL OR l.Success = @Success)
+  AND (@Search IS NULL OR l.Question LIKE @Search OR l.AnswerText LIKE @Search)";
+            using var connection = CreateConnection();
+            var total = await connection.ExecuteScalarAsync<int>(
+                $"SELECT COUNT(*) FROM dbo.AiQuestionLog l {where}", parameters);
+            var rows = await connection.QueryAsync<AiQuestionLogRowDto>($@"
+SELECT l.LogID, l.CreatedDate, l.UserID,
+       ISNULL(u.FullName, N'مستخدم محذوف') AS UserName,
+       l.Question, l.AnswerText, l.ToolsCalled, l.ProviderUsed, l.ModelUsed,
+       l.Success, l.ErrorMessage
+FROM dbo.AiQuestionLog l
+LEFT JOIN dbo.SystemUsers u ON u.UserID = l.UserID
+{where}
+ORDER BY l.CreatedDate DESC, l.LogID DESC
+OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY", parameters);
+            return new AiQuestionLogResultDto { Rows = rows.ToList(), TotalCount = total };
         }
     }
 }

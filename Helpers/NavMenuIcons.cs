@@ -1,4 +1,4 @@
-﻿namespace YKCoatings.Helpers
+namespace YKCoatings.Helpers
 {
     public static class NavMenuIcons
     {
@@ -118,6 +118,8 @@
                 "SCR_AUDITLOG"    => Svg("<path d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z'/>"),
                 "SCR_LOGINLOG"    => Svg("<path d='M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4'/><path d='M10 17l5-5-5-5'/><path d='M15 12H3'/>"),
                 "SCR_LOGINHISTORY"=> Svg("<path d='M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4'/><path d='M10 17l5-5-5-5'/>"),
+                "SCR_AI"          => Svg("<path d='M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z'/>"),
+                "SCR_AI_LOG"      => Svg("<path d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/><path d='M8 9h8M8 13h5'/>"),
                 
 
                 _ => DistinctFallback(c)
