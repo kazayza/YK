@@ -1,4 +1,4 @@
-﻿@page "/boms"
+@page "/boms"
 @using YKCoatings.Services
 @using YKCoatings.Models
 @inject BOMService BomService
@@ -178,6 +178,20 @@ else
                     <span class="state-text">جاري تحميل البيانات...</span>
                 </div>
             }
+            else if (loadError != null)
+            {
+                <div class="state-box">
+                    <div class="empty-icon-circle">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                    </div>
+                    <p class="empty-title">تعذر تحميل الوصفات</p>
+                    <p class="empty-sub">@loadError</p>
+                    <button class="btn-primary-modern" @onclick="LoadData">
+                        <i class="bi bi-arrow-clockwise"></i>
+                        <span>إعادة المحاولة</span>
+                    </button>
+                </div>
+            }
             else if (!boms.Any())
             {
                 <div class="state-box">
@@ -185,7 +199,7 @@ else
                         <i class="bi bi-inbox"></i>
                     </div>
                     <p class="empty-title">لا توجد وصفات مطابقة</p>
-                    <p class="empty-sub">جرّب تغيير معايير البحث أو أضف وصفة جديدة</p>
+                    <p class="empty-sub">جرّب تغيير معايير البحث@(activeOnly ? " أو ألغِ خيار «عرض الفعال فقط»" : "") أو أضف وصفة جديدة</p>
                     @if (permissions.CanAdd)
                     {
                         <button class="btn-primary-modern" @onclick="NavigateToAdd">
@@ -276,6 +290,15 @@ else
                                                         title="عرض التفاصيل"
                                                         @onclick="() => NavigateToEdit(bom.BOMID)">
                                                     <i class="bi bi-eye-fill"></i>
+                                                </button>
+                                            }
+                                            @if ((bom.BOMStatus == 1 || bom.BOMStatus == 3) && permissions.CanApprove)
+                                            {
+                                                <button class="activate-btn" title="تفعيل الوصفة لاستخدامها في أوامر التصنيع"
+                                                        disabled="@(activatingBOMID == bom.BOMID)"
+                                                        @onclick="() => ActivateBOMAsync(bom)">
+                                                    <i class="bi bi-check-circle-fill"></i>
+                                                    <span>@(activatingBOMID == bom.BOMID ? "جارٍ التفعيل..." : "تفعيل")</span>
                                                 </button>
                                             }
                                             @if (permissions.CanPrint)
@@ -736,7 +759,9 @@ else
 .s-cancelled{ background: var(--c-danger-lt); color: #dc2626; }
 .s-cancelled::before{ background: var(--c-danger); }
 /* ===== Action Buttons ===== */
-    .actions-wrap{
+    .activate-btn{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--c-success);border-radius:8px;padding:.42rem .7rem;background:var(--c-success-lt);color:#047857;font-weight:700;cursor:pointer;white-space:nowrap}
+.activate-btn:disabled{opacity:.6;cursor:wait}
+.actions-wrap{
         display: flex;
         align-items: center;
         justify-content: center;
@@ -836,7 +861,10 @@ else
 
     private string? searchQuery;
     private int?    statusFilter;
-    private bool    activeOnly = true;
+    // الافتراضي عرض كل الوصفات (مسودة ونشطة وغير فعالة) حتى لا تختفي وصفات موجودة.
+    private bool    activeOnly = false;
+    private string? loadError;
+    private int? activatingBOMID;
 
     protected override async Task OnInitializedAsync()
     {
@@ -860,13 +888,55 @@ else
     private async Task LoadData()
     {
         isLoading = true;
+        loadError = null;
         try
         {
             boms = await BomService.GetBOMListAsync(searchQuery, statusFilter, activeOnly);
         }
+        catch (Exception ex)
+        {
+            // إظهار سبب الفشل على الشاشة بدل موت الصفحة صامتًا.
+            boms = new();
+            loadError = ex.Message;
+        }
         finally
         {
             isLoading = false;
+        }
+    }
+
+    private async Task ActivateBOMAsync(BOMListDto bom)
+    {
+        if (permissions?.CanApprove != true || activatingBOMID.HasValue) return;
+        activatingBOMID = bom.BOMID;
+        try
+        {
+            var existing = await BomService.CheckActiveVersionExistsAsync(bom.ProductItemID, bom.BOMID);
+            (bool Success, string Message) result;
+            if (existing.Exists)
+            {
+                var confirmed = await JS.InvokeAsync<bool>("confirm",
+                    $"يوجد إصدار نشط ({existing.ExistingBOMCode}). هل تريد إيقافه وتفعيل هذه الوصفة؟");
+                if (!confirmed) return;
+                result = await BomService.ActivateAndDeactivateOldAsync(
+                    bom.BOMID, existing.ExistingBOMID, UserSession.CurrentUserID, UserSession.CurrentEmployeeID);
+            }
+            else
+            {
+                result = await BomService.ChangeStatusAsync(
+                    bom.BOMID, 2, UserSession.CurrentUserID, UserSession.CurrentEmployeeID);
+            }
+
+            await JS.InvokeVoidAsync("alert", result.Message);
+            if (result.Success) await LoadData();
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("alert", "تعذر تفعيل الوصفة: " + ex.Message);
+        }
+        finally
+        {
+            activatingBOMID = null;
         }
     }
 

@@ -554,9 +554,9 @@ SELECT
         + ISNULL(b.OverheadCostPerBatch, 0) AS TotalBatchCost,
     ISNULL(b.IsActive, 1) AS IsActive
 FROM dbo.BillOfMaterials b
-INNER JOIN dbo.Items i ON b.ProductItemID = i.ItemID
-INNER JOIN dbo.Units bu ON b.BatchUnitID = bu.UnitID
-INNER JOIN dbo.Units ou ON b.OutputUnitID = ou.UnitID
+LEFT JOIN dbo.Items i ON b.ProductItemID = i.ItemID
+LEFT JOIN dbo.Units bu ON b.BatchUnitID = bu.UnitID
+LEFT JOIN dbo.Units ou ON b.OutputUnitID = ou.UnitID
 WHERE 1 = 1
     AND (@ActiveOnly = 0 OR ISNULL(b.IsActive, 1) = 1)
     AND (@StatusFilter IS NULL OR b.BOMStatus = @StatusFilter)

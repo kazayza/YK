@@ -1,4 +1,4 @@
-﻿@page "/production-orders/edit/{Id:int}"
+@page "/production-orders/edit/{Id:int}"
 @using YKCoatings.Services
 @using YKCoatings.Models
 @inject ProductionOrderService OrderService
@@ -129,9 +129,23 @@ else
                                 <option value="0">— اختر الوصفة —</option>
                                 @foreach (var b in bomLookup)
                                 {
-                                    <option value="@b.Id">@b.Name</option>
+                                    <option value="@b.Id" disabled="@(!b.IsSelectable)">@b.Name@(b.IsSelectable ? "" : $" — {b.StatusName}")</option>
                                 }
                             </select>
+                            @if (!bomLookup.Any(b => b.IsSelectable))
+                            {
+                                <div class="bom-picker-alert" role="alert">
+                                    <span>لا توجد وصفة نشطة سارية للاختيار.@(DraftBOMCount > 0 ? $" توجد {DraftBOMCount} وصفة مسودة غير مفعّلة." : "")</span>
+                                    <button type="button" @onclick='() => NavigationManager.NavigateTo("/boms")'>فتح الوصفات للتفعيل</button>
+                                </div>
+                            }
+                            else if (DraftBOMCount > 0)
+                            {
+                                <div class="bom-picker-hint">
+                                    توجد @DraftBOMCount وصفة مسودة لا تصلح لأمر التصنيع قبل تفعيلها.
+                                    <button type="button" @onclick='() => NavigationManager.NavigateTo("/boms")'>فتح الوصفات</button>
+                                </div>
+                            }
                             @if (validationErrors.ContainsKey("BOMID"))
                             {
                                 <span class="field-error">@validationErrors["BOMID"]</span>
@@ -1378,6 +1392,9 @@ else
 .substitute-material-source{
     display:block;margin-top:.16rem;color:#4338ca;font-size:.7rem;font-weight:650;
 }
+.bom-picker-alert{margin-top:.55rem;padding:.65rem .8rem;border:1px solid var(--yk-border-gold,#e8e2d0);border-radius:10px;background:#fffbeb;color:#92400e;font-size:.82rem;line-height:1.7}
+.bom-picker-alert button,.bom-picker-hint button{margin-inline-start:.5rem;border:1px solid var(--yk-gold,#D4AF37);border-radius:8px;padding:.25rem .65rem;background:#fff;color:#7a5c00;font-weight:700;cursor:pointer}
+.bom-picker-hint{margin-top:.45rem;color:var(--c-text-2,#64748b);font-size:.8rem;line-height:1.7}
 .optional-material-load-error{margin:.75rem 0;padding:.7rem 1rem;border:1px solid #fecaca;border-radius:10px;background:#fef2f2;color:#991b1b;font-size:.85rem;}
 .btn-retry-optional{margin-inline-start:.6rem;border:0;border-radius:7px;padding:.3rem .6rem;background:#991b1b;color:white;font-weight:700;cursor:pointer;}
 </style>
@@ -1410,6 +1427,7 @@ else
 
     // Lookups
     private List<ProductionLookupDto> bomLookup = new();
+    private int DraftBOMCount => bomLookup.Count(b => b.BOMStatus == 1);
     private List<ProductionLookupDto> unitLookup = new();
     private List<ProductionLookupDto> warehouseLookup = new();
     private List<ProductionLookupDto> targetWarehouseLookup = new();

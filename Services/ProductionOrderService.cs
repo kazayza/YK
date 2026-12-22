@@ -1,4 +1,4 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 using Dapper;
 
 namespace YKCoatings.Services
@@ -1255,20 +1255,34 @@ WHERE ProductionOrderID = @OrderID";
 
             using var connection = CreateConnection();
 
+            // تظهر كل الوصفات غير الملغاة حتى يعرف المستخدم سبب عدم إمكان
+            // اختيار المسودة أو المتوقفة، ولا تُختار إلا النشطة السارية.
             var sql = @"
 SELECT
     b.BOMID AS Id,
-    (b.BOMCode + N' - ' + b.BOMName + N' (v' + CAST(b.BOMVersion AS NVARCHAR) + N')') AS Name
-FROM dbo.BillOfMaterials b
-WHERE
-    (
-        (b.BOMStatus = 2 AND ISNULL(b.IsActive, 1) = 1
+    (b.BOMCode + N' - ' + b.BOMName + N' (v' + CAST(b.BOMVersion AS NVARCHAR) + N')') AS Name,
+    b.BOMStatus,
+    CAST(CASE
+        WHEN b.BOMID = @IncludeBOMID THEN 1
+        WHEN b.BOMStatus = 2 AND ISNULL(b.IsActive, 1) = 1
          AND (@AsOfDate IS NULL OR
               ((b.EffectiveFrom IS NULL OR CONVERT(date,b.EffectiveFrom) <= @AsOfDate)
-               AND (b.EffectiveTo IS NULL OR CONVERT(date,b.EffectiveTo) >= @AsOfDate))))
-        OR b.BOMID = @IncludeBOMID
-    )
-ORDER BY b.BOMName";
+               AND (b.EffectiveTo IS NULL OR CONVERT(date,b.EffectiveTo) >= @AsOfDate)))
+        THEN 1 ELSE 0 END AS bit) AS IsSelectable,
+    CASE
+        WHEN b.BOMStatus = 1 THEN N'مسودة — غير مفعّلة'
+        WHEN b.BOMStatus = 3 THEN N'متوقفة'
+        WHEN b.BOMStatus = 4 THEN N'ملغاة'
+        WHEN ISNULL(b.IsActive, 1) <> 1 THEN N'غير مفعّلة'
+        WHEN @AsOfDate IS NOT NULL AND b.EffectiveFrom IS NOT NULL
+             AND CONVERT(date,b.EffectiveFrom) > @AsOfDate THEN N'غير سارية بعد'
+        WHEN @AsOfDate IS NOT NULL AND b.EffectiveTo IS NOT NULL
+             AND CONVERT(date,b.EffectiveTo) < @AsOfDate THEN N'انتهى سريانها'
+        ELSE N'نشطة'
+    END AS StatusName
+FROM dbo.BillOfMaterials b
+WHERE b.BOMStatus <> 4 OR b.BOMID = @IncludeBOMID
+ORDER BY IsSelectable DESC, b.BOMStatus, b.BOMName";
 
             return (await connection.QueryAsync<ProductionLookupDto>(sql, new
             {

@@ -1,4 +1,4 @@
-﻿namespace YKCoatings.Services
+namespace YKCoatings.Services
 {
     // ==========================================
     // قائمة أوامر التصنيع
@@ -243,5 +243,9 @@
     {
         public int Id { get; set; }
         public string Name { get; set; } = "";
+        // حقول اختيار الوصفة في أمر التصنيع فقط.
+        public int BOMStatus { get; set; }
+        public bool IsSelectable { get; set; } = true;
+        public string StatusName { get; set; } = "";
     }
 }

@@ -202,9 +202,7 @@ else
                                 <div class="plc-meta-row"><span class="plc-lbl">عدد الأصناف</span><span class="plc-count">@pl.ItemCount</span></div>
                             </div>
                             <div class="plc-actions">
-                                <button class="act-btn view" title="عرض أسعار الأصناف" @onclick:stopPropagation="true" @onclick="() => SelectPriceList(pl.PriceListID)">
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>
-                                </button>
+                                <button class="btn-luxury btn-primary-luxury prices-entry-btn" @onclick:stopPropagation="true" @onclick="() => OpenProductPricesAsync(pl.PriceListID)">أسعار المنتجات</button>
                                 @if (permissions.CanEdit)
                                 {
                                     <button class="act-btn edit" title="تعديل" @onclick:stopPropagation="true" @onclick="() => ShowEditDialog(pl.PriceListID)">
@@ -278,9 +276,7 @@ else
                                         </td>
                                         <td class="td-center">
                                             <div class="actions-wrap-luxury">
-                                                <button class="act-btn view" title="عرض أسعار الأصناف" @onclick:stopPropagation="true" @onclick="() => SelectPriceList(pl.PriceListID)">
-                                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>
-                                                </button>
+                                                <button class="btn-luxury btn-primary-luxury prices-entry-btn" @onclick:stopPropagation="true" @onclick="() => OpenProductPricesAsync(pl.PriceListID)">أسعار المنتجات</button>
                                                 @if (permissions.CanEdit)
                                                 {
                                                     <button class="act-btn edit" title="تعديل" @onclick:stopPropagation="true" @onclick="() => ShowEditDialog(pl.PriceListID)">
@@ -310,9 +306,15 @@ else
                     <div class="card-head-luxury">
                         <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20.59 13.41 13.42 20.59a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><path d="M7 7h.01"/></svg>أسعار أصناف — @(selectedList?.PriceListNameAr ?? "") <span class="lh-badge">رقم القائمة: @selectedPriceListId</span></h3>
                         <div class="head-actions">
+                            @if (permissions.CanAdd || permissions.CanEdit)
+                            {
+                                <button class="btn-luxury btn-primary-luxury" @onclick="() => OpenProductPricesAsync(selectedPriceListId)">
+                                    إدخال أسعار المنتجات
+                                </button>
+                            }
                             @if (permissions.CanAdd)
                             {
-                                <button class="btn-luxury btn-primary-luxury" @onclick="ShowAddDetailDialog">
+                                <button class="btn-luxury btn-ghost-luxury" @onclick="ShowAddDetailDialog">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
                                     سعر صنف جديد
                                 </button>
@@ -344,7 +346,11 @@ else
                         {
                             <div class="empty-luxury inline">
                                 <div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg></div>
-                                <p class="empty-sub">@(priceListDetailsReadFailed ? "آخر تحميل ناجح لم يتضمن أسعار أصناف." : "لا توجد أسعار أصناف في هذه القائمة بعد")</p>
+                                <p class="empty-sub">@(priceListDetailsReadFailed ? "آخر تحميل ناجح لم يتضمن أسعار أصناف." : "لا توجد أسعار في هذه القائمة بعد. اضغط «إدخال أسعار المنتجات» واكتب سعر كل منتج ثم احفظ.")</p>
+                                @if (permissions.CanAdd || permissions.CanEdit)
+                                {
+                                    <button class="btn-luxury btn-primary-luxury" @onclick="() => OpenProductPricesAsync(selectedPriceListId)">إدخال أسعار المنتجات</button>
+                                }
                             </div>
                         }
                         else
@@ -663,6 +669,82 @@ else
                 </div>
             </div>
         }
+
+        <!-- ===== شبكة إدخال أسعار المنتجات ===== -->
+        @if (showProductGrid)
+        {
+            var gridList = priceLists.FirstOrDefault(x => x.PriceListID == productGridPriceListId);
+            <div class="modal-overlay-luxury" @onclick="CloseProductGrid">
+                <div class="modal-card-luxury product-grid-modal" @onclick:stopPropagation="true">
+                    <div class="ml-gold-line"></div>
+                    <div class="ml-header">
+                        <h3>أسعار المنتجات — @(gridList?.PriceListNameAr ?? "")</h3>
+                        <button class="btn-close-x" @onclick="CloseProductGrid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+                    </div>
+                    <div class="ml-body">
+                        <div class="product-grid-tools">
+                            <input class="product-grid-search" placeholder="ابحث باسم المنتج أو كوده..." @bind="productGridSearch" @bind:event="oninput" />
+                            <select @bind="productGridCategoryId">
+                                <option value="0">كل التصنيفات</option>
+                                @foreach (var category in productGridRows.Select(r => (r.CategoryID, r.CategoryName)).Distinct().OrderBy(c => c.CategoryName))
+                                {
+                                    <option value="@category.CategoryID">@category.CategoryName</option>
+                                }
+                            </select>
+                            <label class="chk-lab"><input type="checkbox" @bind="productGridMissingOnly" /> بلا سعر فقط</label>
+                            <button class="btn-luxury btn-ghost-luxury" @onclick="FillMissingFromDefault">تعبئة الفارغ من السعر الافتراضي</button>
+                        </div>
+                        <p class="product-grid-note">اكتب سعر كل منتج في هذه القائمة ثم اضغط «حفظ الأسعار». ترك السعر فارغًا يعني لا سعر لهذا المنتج في القائمة.</p>
+                        @if (isLoadingProductGrid)
+                        {
+                            <div class="msg-luxury" role="status">جاري تحميل المنتجات...</div>
+                        }
+                        else if (!FilteredProductGridRows.Any())
+                        {
+                            <div class="empty-luxury inline"><p class="empty-sub">لا توجد منتجات مطابقة.</p></div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive product-grid-scroll">
+                                <table class="table-luxury">
+                                    <thead><tr>
+                                        <th>المنتج</th><th>التصنيف</th><th>الوحدة</th>
+                                        <th class="th-num">السعر الافتراضي</th>
+                                        <th class="th-num">سعر القائمة</th>
+                                        <th class="th-num">خصم %</th>
+                                        <th class="th-num">أقل سعر بيع</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        @foreach (var row in FilteredProductGridRows)
+                                        {
+                                            <tr>
+                                                <td><b>@row.ItemNameAr</b> <code class="doc-num-luxury">@row.ItemCode</code></td>
+                                                <td class="td-muted">@row.CategoryName</td>
+                                                <td class="td-muted">@row.UnitName</td>
+                                                <td class="td-center">@row.DefaultSellingPrice.ToString("N2")</td>
+                                                <td><input class="product-grid-input" type="number" step="0.01" min="0" placeholder="لا سعر" @bind="row.UnitPrice" /></td>
+                                                <td><input class="product-grid-input small" type="number" step="0.01" min="0" max="100" @bind="row.DiscountPercent" /></td>
+                                                <td><input class="product-grid-input" type="number" step="0.01" min="0" @bind="row.MinSellingPrice" /></td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        @if (!string.IsNullOrEmpty(productGridMessage))
+                        {
+                            <div class="msg-luxury @(productGridSuccess ? "msg-success" : "msg-error")">@productGridMessage</div>
+                        }
+                    </div>
+                    <div class="ml-footer">
+                        <button class="btn-luxury btn-primary-luxury" @onclick="SaveProductGridAsync" disabled="@(isSavingProductGrid || isLoadingProductGrid)">
+                            @(isSavingProductGrid ? "جاري الحفظ..." : "حفظ الأسعار")
+                        </button>
+                        <button class="btn-luxury btn-ghost-luxury" @onclick="CloseProductGrid">إلغاء</button>
+                    </div>
+                </div>
+            </div>
+        }
         <!-- ===== مودال تأكيد الحذف ===== -->
         @if (showDeleteDialog)
         {
@@ -790,6 +872,17 @@ else
 .modal-overlay-luxury{position:fixed;inset:0;background:rgba(7,11,20,.55);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px;overflow-y:auto}
 .modal-card-luxury{position:relative;background:#fff;border-radius:20px;width:100%;max-width:520px;overflow:hidden;box-shadow:0 24px 48px rgba(0,0,0,.2);animation:modalInX .3s ease;border:1px solid #e8e2d0;max-height:90vh;display:flex;flex-direction:column}
 .modal-card-luxury.large{max-width:640px}
+.prices-entry-btn{white-space:nowrap}
+.modal-card-luxury.product-grid-modal{max-width:1080px;width:96vw}
+.product-grid-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.product-grid-search{flex:2;min-width:220px}
+.product-grid-tools input,.product-grid-tools select{height:40px;padding:0 12px;border:1.5px solid #e8e2d0;border-radius:10px;font-family:'Tajawal';background:#fcfaf6;outline:none}
+.product-grid-tools input:focus,.product-grid-tools select:focus{border-color:var(--gold);background:#fff}
+.product-grid-note{color:#64748b;font-size:.82rem;margin:4px 0 12px}
+.product-grid-scroll{max-height:55vh;overflow:auto}
+.product-grid-input{width:130px;height:38px;padding:0 10px;border:1.5px solid #e8e2d0;border-radius:9px;font-family:'Tajawal';background:#fcfaf6;outline:none}
+.product-grid-input.small{width:90px}
+.product-grid-input:focus{border-color:var(--gold);background:#fff}
 .ml-header{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;background:linear-gradient(135deg,#fcfaf6,#f8f6f0);border-bottom:1px solid #f1efe8}
 .ml-header h3{margin:0;font-size:.95rem;font-weight:800;color:#0A0F1E}
 .btn-close-x{width:28px;height:28px;border-radius:8px;border:1px solid #e8e2d0;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#6b7280}
@@ -889,6 +982,23 @@ else
     private bool isSavingDetail = false;
     private string detailMessage = "";
     private bool detailSuccess = true;
+
+    private bool showProductGrid = false;
+    private int productGridPriceListId;
+    private List<PriceListProductGridDto> productGridRows = new();
+    private string productGridSearch = "";
+    private int productGridCategoryId;
+    private bool productGridMissingOnly;
+    private bool isLoadingProductGrid;
+    private bool isSavingProductGrid;
+    private string productGridMessage = "";
+    private bool productGridSuccess = true;
+    private IEnumerable<PriceListProductGridDto> FilteredProductGridRows => productGridRows.Where(r =>
+        (productGridCategoryId == 0 || r.CategoryID == productGridCategoryId)
+        && (!productGridMissingOnly || r.UnitPrice is not > 0)
+        && (string.IsNullOrWhiteSpace(productGridSearch)
+            || ArabicSearchHelper.Contains(r.ItemNameAr, productGridSearch)
+            || ArabicSearchHelper.Contains(r.ItemCode, productGridSearch)));
 
     private bool showDeleteDialog = false;
     private PriceListHeaderDto? deletePriceList;
@@ -1325,6 +1435,63 @@ else
         resultMessage = "تم حذف السعر بنجاح"; resultSuccess = true;
         await LoadPriceListDetailsAsync(selectedPriceListId);
         await LoadData();
+    }
+
+    // ===== شبكة أسعار المنتجات =====
+    private async Task OpenProductPricesAsync(int priceListId)
+    {
+        if (selectedPriceListId != priceListId)
+            await SelectPriceList(priceListId);
+        productGridPriceListId = priceListId;
+        productGridSearch = "";
+        productGridCategoryId = 0;
+        productGridMissingOnly = false;
+        productGridMessage = "";
+        productGridRows = new();
+        showProductGrid = true;
+        isLoadingProductGrid = true;
+        StateHasChanged();
+        try
+        {
+            productGridRows = await PriceListService.GetPriceListProductGridAsync(priceListId);
+        }
+        catch (Exception ex)
+        {
+            productGridMessage = "تعذر تحميل المنتجات: " + ex.Message;
+            productGridSuccess = false;
+        }
+        finally { isLoadingProductGrid = false; }
+    }
+
+    private void CloseProductGrid() { showProductGrid = false; }
+
+    private void FillMissingFromDefault()
+    {
+        foreach (var row in FilteredProductGridRows.Where(r => r.UnitPrice is not > 0 && r.DefaultSellingPrice > 0))
+            row.UnitPrice = row.DefaultSellingPrice;
+    }
+
+    private async Task SaveProductGridAsync()
+    {
+        productGridMessage = "";
+        isSavingProductGrid = true;
+        StateHasChanged();
+        try
+        {
+            var (saved, cleared) = await PriceListService.SavePriceListProductGridAsync(
+                productGridPriceListId, productGridRows, UserSession.UserID);
+            resultMessage = $"حُفظت أسعار {saved} منتج" + (cleared > 0 ? $" وأُلغي سعر {cleared} منتج" : "") + " في القائمة.";
+            resultSuccess = true;
+            showProductGrid = false;
+            await LoadPriceListDetailsAsync(productGridPriceListId);
+            await LoadPriceListsAsync();
+        }
+        catch (Exception ex)
+        {
+            productGridMessage = "خطأ: " + ex.Message;
+            productGridSuccess = false;
+        }
+        finally { isSavingProductGrid = false; }
     }
 
     // ===== حذف القائمة =====

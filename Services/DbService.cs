@@ -1,4 +1,4 @@
-﻿namespace YKCoatings.Services
+namespace YKCoatings.Services
 {
     public class ItemListDto
     {
@@ -245,6 +245,23 @@ public bool RequiresPasswordChange => MustChangePassword || PasswordExpired;
         public decimal MinSellingPrice { get; set; }
         public bool IsActive { get; set; }
         public DateTime? CreatedDate { get; set; }
+    }
+
+    // صف شبكة إدخال أسعار المنتجات التامة في قائمة واحدة.
+    public class PriceListProductGridDto
+    {
+        public int PriceDetailID { get; set; }
+        public int ItemID { get; set; }
+        public string ItemCode { get; set; } = "";
+        public string ItemNameAr { get; set; } = "";
+        public int CategoryID { get; set; }
+        public string CategoryName { get; set; } = "";
+        public int UnitID { get; set; }
+        public string UnitName { get; set; } = "";
+        public decimal DefaultSellingPrice { get; set; }
+        public decimal? UnitPrice { get; set; }
+        public decimal DiscountPercent { get; set; }
+        public decimal MinSellingPrice { get; set; }
     }
 
     public class PriceListDetailEditDto

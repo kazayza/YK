@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using ClosedXML.Excel;
 using YKCoatings.Models;
 
@@ -214,6 +214,130 @@ namespace YKCoatings.Services
 
             await _audit.WriteAuditLogAsync(userId, 3, "PriceListDetails", priceDetailId.ToString(),
                 moduleName: "SCR_PRICELISTS", description: $"حذف سعر صنف رقم: {priceDetailId}");
+        }
+
+        // شبكة كل المنتجات التامة النشطة مع سعرها الحالي في القائمة (إن وجد).
+        // تُحرَّر في الشبكة السعر الأساسي بالوحدة الأساسية فقط؛ شرائح الكمية
+        // والوحدات الأخرى تبقى من شاشة التفاصيل ولا تمسها الشبكة.
+        public async Task<List<PriceListProductGridDto>> GetPriceListProductGridAsync(int priceListId)
+        {
+            await RequireCurrentPriceListPermissionAsync(p => p.CanView, "ليس لديك صلاحية عرض أسعار القائمة.");
+            using var connection = CreateConnection();
+            var sql = @"
+SELECT
+    ISNULL(d.PriceDetailID, 0) AS PriceDetailID,
+    i.ItemID, i.ItemCode, i.ItemNameAr,
+    i.CategoryID, ISNULL(c.CategoryNameAr, N'بدون تصنيف') AS CategoryName,
+    i.PrimaryUnitID AS UnitID, ISNULL(u.UnitNameAr, N'') AS UnitName,
+    ISNULL(i.DefaultSellingPrice, 0) AS DefaultSellingPrice,
+    d.UnitPrice,
+    ISNULL(d.DiscountPercent, 0) AS DiscountPercent,
+    ISNULL(d.MinSellingPrice, 0) AS MinSellingPrice
+FROM dbo.Items i
+LEFT JOIN dbo.ItemCategories c ON c.CategoryID = i.CategoryID
+LEFT JOIN dbo.Units u ON u.UnitID = i.PrimaryUnitID
+OUTER APPLY
+(
+    SELECT TOP (1) pd.PriceDetailID, pd.UnitPrice, pd.DiscountPercent, pd.MinSellingPrice
+    FROM dbo.PriceListDetails pd
+    WHERE pd.PriceListID = @PriceListID
+      AND pd.ItemID = i.ItemID
+      AND pd.UnitID = i.PrimaryUnitID
+      AND ISNULL(pd.IsActive, 0) <> 0
+      AND ISNULL(pd.MinQty, 1) <= 1
+      AND (pd.MaxQty IS NULL OR pd.MaxQty >= 1)
+      AND (pd.StartDate IS NULL OR CONVERT(date, pd.StartDate) <= CONVERT(date, GETDATE()))
+      AND (pd.EndDate IS NULL OR CONVERT(date, pd.EndDate) >= CONVERT(date, GETDATE()))
+    ORDER BY ISNULL(pd.MinQty, 1) DESC, pd.PriceDetailID DESC
+) d
+WHERE i.IsActive = 1 AND i.ItemType = 4
+ORDER BY c.CategoryNameAr, i.ItemNameAr";
+            return (await connection.QueryAsync<PriceListProductGridDto>(
+                sql, new { PriceListID = priceListId })).ToList();
+        }
+
+        public async Task<(int Saved, int Cleared)> SavePriceListProductGridAsync(
+            int priceListId, List<PriceListProductGridDto> rows, int userId)
+        {
+            rows ??= new();
+            if (rows.Any(r => r.UnitPrice is < 0 || r.DiscountPercent < 0 || r.DiscountPercent > 100 || r.MinSellingPrice < 0))
+                throw new InvalidOperationException("راجع الأسعار: لا سعر سالب، والخصم بين 0 و100، وأقل سعر بيع لا يكون سالبًا.");
+
+            var inserts = rows.Where(r => r.PriceDetailID <= 0 && r.UnitPrice is > 0).ToList();
+            var updates = rows.Where(r => r.PriceDetailID > 0).ToList();
+            if (inserts.Any())
+                await RequirePriceListPermissionAsync(userId, p => p.CanAdd, "ليس لديك صلاحية إضافة أسعار إلى القائمة.");
+            if (updates.Any())
+                await RequirePriceListPermissionAsync(userId, p => p.CanEdit, "ليس لديك صلاحية تعديل أسعار القائمة.");
+            if (!inserts.Any() && !updates.Any()) return (0, 0);
+
+            using var connection = CreateConnection();
+            await connection.OpenAsync();
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                var listActive = await connection.QueryFirstOrDefaultAsync<int?>(
+                    "SELECT CASE WHEN IsActive = 1 THEN 1 ELSE 0 END FROM dbo.PriceLists WHERE PriceListID = @ID",
+                    new { ID = priceListId }, transaction);
+                if (listActive != 1)
+                    throw new InvalidOperationException("قائمة الأسعار غير موجودة أو غير نشطة.");
+
+                var saved = 0;
+                var cleared = 0;
+                foreach (var row in rows)
+                {
+                    var validItem = await connection.QueryFirstOrDefaultAsync<int?>(
+                        @"SELECT CASE WHEN IsActive = 1 AND ItemType = 4 AND PrimaryUnitID = @UnitID THEN 1 ELSE 0 END
+                          FROM dbo.Items WHERE ItemID = @ItemID",
+                        new { row.ItemID, row.UnitID }, transaction);
+                    if (validItem != 1)
+                        throw new InvalidOperationException($"المنتج {row.ItemNameAr} غير صالح أو تغيرت وحدته الأساسية؛ أعد فتح الشبكة.");
+
+                    if (row.PriceDetailID > 0)
+                    {
+                        if (row.UnitPrice is > 0)
+                        {
+                            saved += await connection.ExecuteAsync(@"
+UPDATE dbo.PriceListDetails
+SET UnitPrice = @UnitPrice, DiscountPercent = @DiscountPercent,
+    MinSellingPrice = @MinSellingPrice, IsActive = 1
+WHERE PriceDetailID = @PriceDetailID AND PriceListID = @PriceListID AND ItemID = @ItemID",
+                                new { row.PriceDetailID, PriceListID = priceListId, row.ItemID, row.UnitPrice, row.DiscountPercent, row.MinSellingPrice },
+                                transaction);
+                        }
+                        else
+                        {
+                            cleared += await connection.ExecuteAsync(@"
+UPDATE dbo.PriceListDetails SET IsActive = 0
+WHERE PriceDetailID = @PriceDetailID AND PriceListID = @PriceListID AND ItemID = @ItemID",
+                                new { row.PriceDetailID, PriceListID = priceListId, row.ItemID }, transaction);
+                        }
+                    }
+                    else if (row.UnitPrice is > 0)
+                    {
+                        saved += await connection.ExecuteAsync(@"
+INSERT INTO dbo.PriceListDetails
+    (PriceListID, ItemID, UnitID, UnitPrice, MinQty, MaxQty,
+     DiscountPercent, StartDate, EndDate, MinSellingPrice, IsActive, CreatedDate)
+VALUES
+    (@PriceListID, @ItemID, @UnitID, @UnitPrice, 1, NULL,
+     @DiscountPercent, NULL, NULL, @MinSellingPrice, 1, GETDATE())",
+                            new { PriceListID = priceListId, row.ItemID, row.UnitID, row.UnitPrice, row.DiscountPercent, row.MinSellingPrice },
+                            transaction);
+                    }
+                }
+
+                transaction.Commit();
+                await _audit.WriteAuditLogAsync(userId, 2, "PriceListDetails", priceListId.ToString(),
+                    moduleName: "SCR_PRICELISTS",
+                    description: $"إدخال أسعار منتجات قائمة {priceListId}: حُفظ {saved} وأُلغي {cleared}");
+                return (saved, cleared);
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
 
         // ==========================================
