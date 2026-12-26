@@ -34,12 +34,21 @@ namespace YKCoatings.Services
             _authorization = authorization;
         }
 
-        public async Task<PartyStatementDto?> GetCustomerStatementAsync(
+        public Task<PartyStatementDto?> GetCustomerStatementAsync(
             int customerId, DateTime? fromDate = null, DateTime? toDate = null)
+            => GetCustomerStatementCoreAsync(customerId, fromDate, toDate, "SCR_CUSTOMERS");
+
+        // نسخة شاشة التقارير: نفس الحساب تمامًا بصلاحية التقرير المستقلة.
+        public Task<PartyStatementDto?> GetCustomerStatementForReportAsync(
+            int customerId, DateTime? fromDate = null, DateTime? toDate = null)
+            => GetCustomerStatementCoreAsync(customerId, fromDate, toDate, "SCR_RPT_CUST_STATEMENT");
+
+        private async Task<PartyStatementDto?> GetCustomerStatementCoreAsync(
+            int customerId, DateTime? fromDate, DateTime? toDate, string permissionCode)
         {
             ValidatePeriod(fromDate, toDate);
             await _authorization.RequireCurrentUserPermissionAsync(
-                "SCR_CUSTOMERS", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب العميل.");
+                permissionCode, p => p.CanView, "ليس لديك صلاحية عرض كشف حساب العميل.");
 
             using var connection = CreateConnection();
             var party = await connection.QueryFirstOrDefaultAsync<PartyRow>(
@@ -77,12 +86,20 @@ namespace YKCoatings.Services
                 fromDate, toDate, CustomerStatusName, CustomerNotes());
         }
 
-        public async Task<PartyStatementDto?> GetSupplierStatementAsync(
+        public Task<PartyStatementDto?> GetSupplierStatementAsync(
             int supplierId, DateTime? fromDate = null, DateTime? toDate = null)
+            => GetSupplierStatementCoreAsync(supplierId, fromDate, toDate, "SCR_SUPPLIERS");
+
+        public Task<PartyStatementDto?> GetSupplierStatementForReportAsync(
+            int supplierId, DateTime? fromDate = null, DateTime? toDate = null)
+            => GetSupplierStatementCoreAsync(supplierId, fromDate, toDate, "SCR_RPT_SUP_STATEMENT");
+
+        private async Task<PartyStatementDto?> GetSupplierStatementCoreAsync(
+            int supplierId, DateTime? fromDate, DateTime? toDate, string permissionCode)
         {
             ValidatePeriod(fromDate, toDate);
             await _authorization.RequireCurrentUserPermissionAsync(
-                "SCR_SUPPLIERS", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب المورد.");
+                permissionCode, p => p.CanView, "ليس لديك صلاحية عرض كشف حساب المورد.");
 
             using var connection = CreateConnection();
             var party = await connection.QueryFirstOrDefaultAsync<PartyRow>(
@@ -317,6 +334,106 @@ tr.opening td{{background:#fef9e7;font-weight:700}}tfoot td{{font-weight:800;bor
 <div class='footer'>طُبع بتاريخ {DateTime.Now:dd/MM/yyyy HH:mm}</div>
 </body></html>";
         }
+
+
+        // بحث الطرف لشاشات كشف الحساب بالتقارير: بالاسم أو الكود أو الهاتف.
+        public async Task<List<PartyPickerItemDto>> SearchCustomersForStatementAsync(string? term)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_CUST_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب العميل.");
+            using var connection = CreateConnection();
+            return (await connection.QueryAsync<PartyPickerItemDto>(
+                @"SELECT TOP 50 CustomerID AS PartyID, CustomerCode AS PartyCode,
+                         CustomerNameAr AS PartyName,
+                         COALESCE(NULLIF(Mobile, ''), Phone1) AS Phone,
+                         ISNULL(CurrentBalance, 0) AS CurrentBalance
+                  FROM dbo.Customers
+                  WHERE @Term = '' OR CustomerNameAr LIKE '%' + @Term + '%'
+                     OR CustomerCode LIKE '%' + @Term + '%'
+                     OR ISNULL(Mobile, '') LIKE '%' + @Term + '%'
+                     OR ISNULL(Phone1, '') LIKE '%' + @Term + '%'
+                  ORDER BY CustomerNameAr",
+                new { Term = (term ?? "").Trim() })).ToList();
+        }
+
+        public async Task<List<PartyPickerItemDto>> SearchSuppliersForStatementAsync(string? term)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_SUP_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب المورد.");
+            using var connection = CreateConnection();
+            return (await connection.QueryAsync<PartyPickerItemDto>(
+                @"SELECT TOP 50 SupplierID AS PartyID, SupplierCode AS PartyCode,
+                         SupplierNameAr AS PartyName,
+                         COALESCE(NULLIF(Mobile, ''), Phone1) AS Phone,
+                         ISNULL(CurrentBalance, 0) AS CurrentBalance
+                  FROM dbo.Suppliers
+                  WHERE @Term = '' OR SupplierNameAr LIKE '%' + @Term + '%'
+                     OR SupplierCode LIKE '%' + @Term + '%'
+                     OR ISNULL(Mobile, '') LIKE '%' + @Term + '%'
+                     OR ISNULL(Phone1, '') LIKE '%' + @Term + '%'
+                  ORDER BY SupplierNameAr",
+                new { Term = (term ?? "").Trim() })).ToList();
+        }
+
+        public async Task<PartyPickerItemDto?> GetCustomerPickerAsync(int customerId)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_CUST_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب العميل.");
+            using var connection = CreateConnection();
+            return await connection.QueryFirstOrDefaultAsync<PartyPickerItemDto>(
+                @"SELECT CustomerID AS PartyID, CustomerCode AS PartyCode, CustomerNameAr AS PartyName,
+                         COALESCE(NULLIF(Mobile, ''), Phone1) AS Phone,
+                         ISNULL(CurrentBalance, 0) AS CurrentBalance
+                  FROM dbo.Customers WHERE CustomerID = @ID", new { ID = customerId });
+        }
+
+        public async Task<PartyPickerItemDto?> GetSupplierPickerAsync(int supplierId)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_SUP_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب المورد.");
+            using var connection = CreateConnection();
+            return await connection.QueryFirstOrDefaultAsync<PartyPickerItemDto>(
+                @"SELECT SupplierID AS PartyID, SupplierCode AS PartyCode, SupplierNameAr AS PartyName,
+                         COALESCE(NULLIF(Mobile, ''), Phone1) AS Phone,
+                         ISNULL(CurrentBalance, 0) AS CurrentBalance
+                  FROM dbo.Suppliers WHERE SupplierID = @ID", new { ID = supplierId });
+        }
+
+        // أعمار ذمم طرف واحد بنفس تعريف تقارير الأعمار: المتبقي الخام
+        // (الإجمالي - المسدد) على الفواتير المعتمدة، والتأخر عن تاريخ
+        // الاستحقاق أو تاريخ الفاتورة عند غيابه.
+        public async Task<PartyAgingDto> GetCustomerAgingAsync(int customerId)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_CUST_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب العميل.");
+            using var connection = CreateConnection();
+            return await connection.QueryFirstAsync<PartyAgingDto>(AgingSql(
+                "dbo.SalesInvoices", "CustomerID", "3, 4, 5"), new { ID = customerId, Today = DateTime.Today });
+        }
+
+        public async Task<PartyAgingDto> GetSupplierAgingAsync(int supplierId)
+        {
+            await _authorization.RequireCurrentUserPermissionAsync(
+                "SCR_RPT_SUP_STATEMENT", p => p.CanView, "ليس لديك صلاحية عرض كشف حساب المورد.");
+            using var connection = CreateConnection();
+            return await connection.QueryFirstAsync<PartyAgingDto>(AgingSql(
+                "dbo.PurchaseInvoices", "SupplierID", "3, 4, 5, 6"), new { ID = supplierId, Today = DateTime.Today });
+        }
+
+        private static string AgingSql(string table, string partyColumn, string statuses) => $@"
+            SELECT
+                ISNULL(SUM(CASE WHEN x.OverdueDays <= 0 THEN x.Remaining ELSE 0 END), 0) AS NotDue,
+                ISNULL(SUM(CASE WHEN x.OverdueDays BETWEEN 1 AND 30 THEN x.Remaining ELSE 0 END), 0) AS Days1To30,
+                ISNULL(SUM(CASE WHEN x.OverdueDays BETWEEN 31 AND 60 THEN x.Remaining ELSE 0 END), 0) AS Days31To60,
+                ISNULL(SUM(CASE WHEN x.OverdueDays BETWEEN 61 AND 90 THEN x.Remaining ELSE 0 END), 0) AS Days61To90,
+                ISNULL(SUM(CASE WHEN x.OverdueDays > 90 THEN x.Remaining ELSE 0 END), 0) AS Over90
+            FROM (
+                SELECT ISNULL(TotalAmount, 0) - ISNULL(PaidAmount, 0) AS Remaining,
+                       DATEDIFF(DAY, ISNULL(DueDate, InvoiceDate), @Today) AS OverdueDays
+                FROM {table}
+                WHERE {partyColumn} = @ID AND InvoiceStatus IN ({statuses})
+                  AND ISNULL(TotalAmount, 0) - ISNULL(PaidAmount, 0) <> 0
+            ) x";
 
         private class PartyRow
         {

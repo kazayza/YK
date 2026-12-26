@@ -346,6 +346,26 @@ else
                         </div>
                     }
 
+                    @if (!data.CanPendingDeliveries)
+                    {
+                        <div class="exec-alert blue">
+                            <div><b>تسليمات متبقية للعملاء</b><p>غير متاح بصلاحيتك</p></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exec-alert @(data.Alerts.PendingDeliveryReadyLines > 0 ? "amber" : data.Alerts.PendingDeliveryLines > 0 ? "red" : "blue")">
+                            <div class="exec-badge">@AlertIcon("doc")</div>
+                            <div>
+                                <b>تسليمات متبقية للعملاء</b>
+                                <p>@(data.Alerts.PendingDeliveryLines > 0
+                                    ? $"{data.Alerts.PendingDeliveryLines} سطرًا متبقيًا على أوامر البيع، منها {data.Alerts.PendingDeliveryReadyLines} جاهز للتسليم الآن"
+                                    : "لا تسليمات متبقية حاليًا")</p>
+                            </div>
+                            <div class="exec-count exec-num">@data.Alerts.PendingDeliveryLines</div>
+                        </div>
+                    }
+
                     @if (!data.CanCheques)
                     {
                         <div class="exec-alert blue">

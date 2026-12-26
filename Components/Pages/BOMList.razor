@@ -895,14 +895,25 @@ else
         }
         catch (Exception ex)
         {
-            // إظهار سبب الفشل على الشاشة بدل موت الصفحة صامتًا.
+            // إظهار سبب الفشل على الشاشة بدل موت الصفحة صامتًا،
+            // مع حذف تكرار الرسالة نفسها إن أعادها SQL Server لكل صف.
             boms = new();
-            loadError = ex.Message;
+            loadError = DeduplicateErrorMessage(ex.Message);
         }
         finally
         {
             isLoading = false;
         }
+    }
+
+    private static string DeduplicateErrorMessage(string message)
+    {
+        var parts = System.Text.RegularExpressions.Regex.Split(message.Trim(), @"(?<=\.)\s+|\r?\n+")
+            .Select(part => part.Trim())
+            .Where(part => part.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        return string.Join(" ", parts);
     }
 
     private async Task ActivateBOMAsync(BOMListDto bom)

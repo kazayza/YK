@@ -194,7 +194,11 @@ else
                             else if (!details.Any() && !showLineForm){<div class="empty-luxury small"><div class="empty-icon-luxury"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></div><h4>لا توجد أصناف</h4><p style="font-size:.8rem;color:#8B95A5;margin:6px 0 0">اضغط إضافة صنف للبدء</p></div>}
                             else
                             {
-                                <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th>@if(showTax){<th class="th-center">ضريبة %</th>}<th>الإجمالي</th>@if(!isNewMode){<th class="th-center">مسلم</th><th class="th-center">متبقي</th>}@if(!isReadOnly && !isApprovalMode){<th class="th-actions">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach(var line in details){n++;<tr><td class="td-num">@n</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.OrderedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("#,##0.##")</td>@if(showTax){<td class="td-center">@line.TaxRate.ToString("#,##0.##")</td>}<td class="num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if(!isNewMode){<td class="td-center">@line.DeliveredQty.ToString("#,##0.##")</td><td class="td-center"><strong class="@(line.RemainingQty>0?"bal-danger":"")">@line.RemainingQty.ToString("#,##0.##")</strong></td>}@if(!isReadOnly && !isApprovalMode){<td class="td-center"><div class="actions-wrap-luxury">@if(permissions.CanEdit){<button class="act-btn edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if(permissions.CanDelete){<button class="act-btn delete" @onclick="() => DeleteLine(line.SODetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@(showTax ? 8 : 7)" class="td-name">الإجمالي</td><td class="num-cell"><strong>@details.Sum(d=>d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if(!isNewMode){<td colspan="2"></td>}@if(!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
+                                @if (StockShortageWarning is not null)
+                                {
+                                    <div class="msg-luxury" role="alert" style="margin-bottom:10px;background:var(--yk-warning-soft,#fdf3e3);color:var(--yk-warning,#92400e);border:1px solid var(--yk-warning,#d97706);border-radius:10px;padding:10px 14px">@StockShortageWarning</div>
+                                }
+                                <div class="table-card-luxury"><div class="table-responsive"><table class="table-luxury"><thead><tr><th>#</th><th>الكود</th><th>الصنف</th><th>الوحدة</th><th class="th-center">الكمية</th><th>السعر</th><th class="th-center">خصم %</th>@if(showTax){<th class="th-center">ضريبة %</th>}<th>الإجمالي</th>@if(!isNewMode){<th class="th-center">مسلم</th><th class="th-center">متبقي</th><th class="th-center">المتاح بالمخزن</th>}@if(!isReadOnly && !isApprovalMode){<th class="th-actions">إجراءات</th>}</tr></thead><tbody>@{int n=0;}@foreach(var line in details){n++;<tr><td class="td-num">@n</td><td><span class="code-luxury">@line.ItemCode</span></td><td class="td-name">@line.ItemNameAr</td><td class="td-muted">@line.UnitName</td><td class="td-center">@line.OrderedQty.ToString("#,##0.##")</td><td class="num-cell">@line.UnitPrice.ToString("#,##0.00")</td><td class="td-center">@line.DiscountPercent.ToString("#,##0.##")</td>@if(showTax){<td class="td-center">@line.TaxRate.ToString("#,##0.##")</td>}<td class="num-cell"><strong>@line.LineTotalWithTax.ToString("#,##0.00")</strong></td>@if(!isNewMode){<td class="td-center">@line.DeliveredQty.ToString("#,##0.##")</td><td class="td-center"><strong class="@(line.RemainingQty>0?"bal-danger":"")">@line.RemainingQty.ToString("#,##0.##")</strong></td><td class="td-center">@line.AvailableQty.ToString("#,##0.##")</td>}@if(!isReadOnly && !isApprovalMode){<td class="td-center"><div class="actions-wrap-luxury">@if(permissions.CanEdit){<button class="act-btn edit" @onclick="() => ShowEditLine(line)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>}@if(permissions.CanDelete){<button class="act-btn delete" @onclick="() => DeleteLine(line.SODetailID)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg></button>}</div></td>}</tr>}</tbody><tfoot><tr class="total-row-luxury"><td colspan="@(showTax ? 8 : 7)" class="td-name">الإجمالي</td><td class="num-cell"><strong>@details.Sum(d=>d.LineTotalWithTax).ToString("#,##0.00")</strong></td>@if(!isNewMode){<td colspan="3"></td>}@if(!isReadOnly && !isApprovalMode){<td></td>}</tr></tfoot></table></div></div>
                             }
 
                             @if (showLineForm)
@@ -1093,7 +1097,7 @@ else
             await SoService.UpdateOrderAsync(header, UserSession.CurrentUserID);
             await SoService.SubmitForApprovalAsync(OrderId, UserSession.CurrentUserID, UserSession.CurrentEmployeeID);
             header.OrderStatus = 2;
-            await ShowToastAsync("تم حفظ الأمر وإرساله للاعتماد");
+            await ShowToastAsync("تم حفظ الأمر وإرساله للاعتماد" + (StockShortageWarning is null ? "" : ". " + StockShortageWarning), StockShortageWarning is null);
         }
         catch (Exception ex) { await ShowToastAsync("تعذر إرسال الأمر للاعتماد: " + ex.Message, false); }
         finally { isSaving = false; }
@@ -1108,7 +1112,7 @@ else
         {
             await SoService.ApproveAsync(OrderId, UserSession.CurrentUserID, UserSession.CurrentEmployeeID);
             header.OrderStatus = 3;
-            await ShowToastAsync("تم اعتماد أمر البيع؛ يمكنك الآن إنشاء الفاتورة");
+            await ShowToastAsync("تم اعتماد أمر البيع؛ يمكنك الآن إنشاء الفاتورة" + (StockShortageWarning is null ? "" : ". " + StockShortageWarning), StockShortageWarning is null);
             await Task.Delay(900);
             Navigation.NavigateTo("/sales-orders");
         }
@@ -1161,5 +1165,21 @@ else
         Navigation.NavigateTo($"/sales-orders/edit/{OrderId}", forceLoad: true);
     }
     private void GoBack()=>Navigation.NavigateTo("/sales-orders");
+    // تنبيه غير مانع: المتبقي أكبر من المتاح بمخزن الأمر؛ يُصرف المتاح
+    // على مراحل ويبقى الباقي للعميل حتى يتوفر مخزون.
+    private string? StockShortageWarning
+    {
+        get
+        {
+            var shortLines = details
+                .Where(l => l.RemainingQty > l.AvailableQty + 0.00005m).ToList();
+            if (shortLines.Count == 0) return null;
+            var first = shortLines[0];
+            return $"تنبيه مخزون: المتاح من «{first.ItemNameAr}» {first.AvailableQty:#,##0.##} والمتبقي للعميل {first.RemainingQty:#,##0.##}" +
+                   (shortLines.Count > 1 ? $"، و{shortLines.Count - 1} سطر آخر ناقص المخزون" : "") +
+                   ". سيُصرف المتاح على مراحل ويبقى الباقي على الأمر حتى يتوفر مخزون.";
+        }
+    }
+
     private async Task ShowToastAsync(string message, bool ok=true){toast=message;toastOk=ok;StateHasChanged();await Task.Delay(4000);toast="";StateHasChanged();}
 }

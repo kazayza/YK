@@ -71,6 +71,15 @@ namespace YKCoatings.Models
     {
         public string Role { get; set; } = "user"; // user | assistant
         public string Content { get; set; } = string.Empty;
+        // أزرار فتح شاشات رافقت هذه الإجابة (مسارات من سجل خادمي مبيّض فقط).
+        public List<AiNavigationAction> Actions { get; set; } = new();
+    }
+
+    /// <summary>زر تنقل يقترحه المساعد: مسار داخلي من سجل شاشات خادمي، لا رابط حر من النموذج.</summary>
+    public sealed class AiNavigationAction
+    {
+        public string Label { get; set; } = string.Empty;
+        public string Route { get; set; } = string.Empty;
     }
 
     public sealed class AiAnswerDto
@@ -79,6 +88,7 @@ namespace YKCoatings.Models
         public string Answer { get; set; } = string.Empty;
         public string? ErrorMessage { get; set; }
         public string? ProviderUsed { get; set; }
+        public List<AiNavigationAction> Actions { get; set; } = new();
     }
 
     /// <summary>صف في سجل أسئلة المساعد كما يظهر للإدارة.</summary>

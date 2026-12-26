@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
+using YKCoatings.Models;
 
 namespace YKCoatings.Services
 {
@@ -12,11 +13,16 @@ namespace YKCoatings.Services
     public sealed class AiToolsService : BaseDbService
     {
         private readonly ModuleAuthorizationService _authorization;
+        private readonly PartyStatementService _statements;
+        private readonly ReportService _reports;
 
-        public AiToolsService(IConfiguration configuration, ModuleAuthorizationService authorization)
+        public AiToolsService(IConfiguration configuration, ModuleAuthorizationService authorization,
+            PartyStatementService statements, ReportService reports)
             : base(configuration)
         {
             _authorization = authorization;
+            _statements = statements;
+            _reports = reports;
         }
 
         public sealed class ToolContext
@@ -24,6 +30,8 @@ namespace YKCoatings.Services
             public required HashSet<string> ViewCodes { get; init; }
             public bool Can(string code) => ViewCodes.Contains(code);
             public bool CanSeeCost => Can("SCR_RPT_SALES_ITEM") || Can("SCR_RPT_BATCH_COST");
+            // أزرار فتح الشاشات التي أنشأتها أداة open_screen في هذا السؤال.
+            public List<AiNavigationAction> Actions { get; } = new();
         }
 
         public async Task<ToolContext> BuildContextAsync()
@@ -65,6 +73,26 @@ namespace YKCoatings.Services
             new("recent_documents_general", "أحدث المستندات المسجلة في النظام عمومًا: فواتير مبيعات وشراء وسندات قبض وصرف وأوامر إنتاج، المقدمة للاعتماد والمعتمدة، الأحدث أولًا. استخدمها عند السؤال عن أحدث المستندات دون اسم طرف.",
                 new[] { "SCR_SINV", "SCR_PINV", "SCR_RECV", "SCR_PAYV", "SCR_PRODORD" },
                 new[] { ("limit", "integer", "عدد المستندات المطلوب (الحد الأقصى 20)", false) }),
+            new("party_statement_summary", "ملخص كشف حساب عميل أو مورد: رصيد أول المدة وإجمالي المدين والدائن والرصيد الختامي والمتأخر وأعمار الذمة وآخر عشر حركات. استخدمها عند السؤال عن كشف حساب طرف بعينه.",
+                new[] { "SCR_RPT_CUST_STATEMENT", "SCR_RPT_SUP_STATEMENT" },
+                new[]
+                {
+                    ("party_type", "string", "customer أو supplier", true),
+                    ("search", "string", "اسم الطرف أو كوده أو جزء منه", true),
+                    ("from_date", "string", "بداية الفترة بصيغة yyyy-MM-dd (اختياري، الافتراضي كل الفترة)", false),
+                    ("to_date", "string", "نهاية الفترة بصيغة yyyy-MM-dd (اختياري)", false)
+                }),
+            new("pending_deliveries", "التسليمات المتبقية للعملاء على أوامر البيع المفتوحة: العميل والصنف والمتبقي والمتاح الآن وهل هو جاهز للتسليم أو متاح جزئيًا أو بانتظار مخزون. استخدمها عند السؤال عمن له تسليم متبقي أو باقي تسليم.",
+                new[] { "SCR_RPT_PENDING_DELIVERY" },
+                new[] { ("limit", "integer", "عدد السطور المطلوب (الحد الأقصى 20)", false) }),
+            new("open_screen", "اقتراح زر يفتح شاشة في النظام للمستخدم عند طلبه فتح شاشة أو عند شرح كيفية عمل شيء فيها. screen_key من القائمة: customer_statement, supplier_statement, customers, suppliers, items, price_lists, boms, production_orders, material_issues, sales_invoices, purchase_invoices, stock, reports, executive_dashboard, kpi_dashboard, settings, assistant_settings, question_log, dashboard, pending_deliveries. مرّر party_name لشاشات كشف الحساب وبطاقات الأطراف، وdocument_number لفتح فاتورة أو سند برقمه.",
+                new[] { "SCR_AI" },
+                new[]
+                {
+                    ("screen_key", "string", "مفتاح الشاشة من القائمة المذكورة", true),
+                    ("party_name", "string", "اسم العميل أو المورد أو جزء منه (اختياري)", false),
+                    ("document_number", "string", "رقم فاتورة أو سند لفتحه مباشرة (اختياري)", false)
+                }),
             new("recent_documents", "أحدث فواتير وسندات عميل أو مورد بعينه.",
                 new[] { "SCR_CUSTOMERS", "SCR_SUPPLIERS" },
                 new[]
@@ -137,6 +165,12 @@ namespace YKCoatings.Services
                     "period_summary" => await PeriodSummaryAsync(Str(args, "from_date"), Str(args, "to_date"), ctx),
                     "aging_summary" => await AgingSummaryAsync(Str(args, "party"), ctx),
                     "recent_documents_general" => await RecentDocumentsGeneralAsync(Int(args, "limit", 20), ctx),
+                    "party_statement_summary" => await PartyStatementSummaryAsync(
+                        Str(args, "party_type"), Str(args, "search"),
+                        Str(args, "from_date"), Str(args, "to_date"), ctx),
+                    "pending_deliveries" => await PendingDeliveriesAsync(Int(args, "limit", 20)),
+                    "open_screen" => await OpenScreenAsync(
+                        Str(args, "screen_key"), Str(args, "party_name"), Str(args, "document_number"), ctx),
                     "recent_documents" => await RecentDocumentsAsync(Str(args, "party_type"), Str(args, "search"), ctx),
                     _ => Error("أداة غير معروفة.")
                 };
@@ -735,5 +769,218 @@ ORDER BY SupplierNameAr", new { Like = Like(search) });
                 ["ملحوظة"] = "المقدمة للاعتماد والمعتمدة فقط، مرتبة بالأحدث، وبحسب صلاحيات المستخدم."
             }.ToJsonString();
         }
+        // ===== ملخص كشف حساب طرف =====
+
+        private async Task<string> PartyStatementSummaryAsync(
+            string partyType, string search, string fromText, string toText, ToolContext ctx)
+        {
+            var isCustomer = partyType.Equals("customer", StringComparison.OrdinalIgnoreCase);
+            var permission = isCustomer ? "SCR_RPT_CUST_STATEMENT" : "SCR_RPT_SUP_STATEMENT";
+            if (!ctx.Can(permission))
+                return Error(isCustomer
+                    ? "ليس لديك صلاحية تقرير كشف حساب العميل."
+                    : "ليس لديك صلاحية تقرير كشف حساب المورد.");
+            if (string.IsNullOrWhiteSpace(search))
+                return Error("يلزم اسم الطرف أو كوده.");
+
+            var matches = isCustomer
+                ? await _statements.SearchCustomersForStatementAsync(search)
+                : await _statements.SearchSuppliersForStatementAsync(search);
+            if (matches.Count == 0)
+                return Error(isCustomer ? "لا يوجد عميل يطابق الاسم." : "لا يوجد مورد يطابق الاسم.");
+            if (matches.Count > 1 && matches.All(m =>
+                    !m.PartyName.Equals(search, StringComparison.OrdinalIgnoreCase)
+                    && !m.PartyCode.Equals(search, StringComparison.OrdinalIgnoreCase)))
+            {
+                var names = new JsonArray();
+                foreach (var m in matches.Take(5))
+                    names.Add(new JsonObject { ["الكود"] = m.PartyCode, ["الاسم"] = m.PartyName });
+                return new JsonObject
+                {
+                    ["مطابقات متعددة"] = names,
+                    ["ملحوظة"] = "اطلب من المستخدم تحديد المقصود."
+                }.ToJsonString();
+            }
+            var party = matches.FirstOrDefault(m =>
+                m.PartyName.Equals(search, StringComparison.OrdinalIgnoreCase)
+                || m.PartyCode.Equals(search, StringComparison.OrdinalIgnoreCase)) ?? matches[0];
+
+            DateTime? from = DateTime.TryParse(fromText, out var f) ? f.Date : null;
+            DateTime? to = DateTime.TryParse(toText, out var t) ? t.Date : null;
+            if (from.HasValue && to.HasValue && from.Value > to.Value)
+                return Error("تاريخ بداية الفترة يجب ألا يتجاوز تاريخ نهايتها.");
+
+            var st = isCustomer
+                ? await _statements.GetCustomerStatementForReportAsync(party.PartyID, from, to)
+                : await _statements.GetSupplierStatementForReportAsync(party.PartyID, from, to);
+            if (st is null) return Error("الطرف غير موجود.");
+            var aging = isCustomer
+                ? await _statements.GetCustomerAgingAsync(party.PartyID)
+                : await _statements.GetSupplierAgingAsync(party.PartyID);
+
+            var last = new JsonArray();
+            foreach (var line in st.Lines.TakeLast(10))
+            {
+                last.Add(new JsonObject
+                {
+                    ["التاريخ"] = Date(line.TransDate),
+                    ["المستند"] = $"{line.TransType} {line.DocNumber}",
+                    ["مدين"] = Num(line.DebitAmount),
+                    ["دائن"] = Num(line.CreditAmount),
+                    ["الرصيد"] = Num(line.Balance)
+                });
+            }
+
+            return new JsonObject
+            {
+                ["الطرف"] = new JsonObject { ["الكود"] = st.PartyCode, ["الاسم"] = st.PartyName },
+                ["الفترة"] = new JsonObject
+                {
+                    ["من"] = from.HasValue ? Date(from) : "من البداية",
+                    ["إلى"] = to.HasValue ? Date(to) : "دون حد نهائي"
+                },
+                ["رصيد أول المدة"] = Num(st.OpeningBalance),
+                ["إجمالي المدين"] = Num(st.TotalDebit),
+                ["إجمالي الدائن"] = Num(st.TotalCredit),
+                ["الرصيد الختامي"] = Num(st.ClosingBalance),
+                ["عدد الحركات"] = st.Lines.Count,
+                ["المتأخر عن الاستحقاق"] = Num(aging.Overdue),
+                ["أعمار الذمة"] = new JsonObject
+                {
+                    ["غير مستحق"] = Num(aging.NotDue),
+                    ["1-30 يومًا"] = Num(aging.Days1To30),
+                    ["31-60 يومًا"] = Num(aging.Days31To60),
+                    ["61-90 يومًا"] = Num(aging.Days61To90),
+                    ["أكثر من 90 يومًا"] = Num(aging.Over90),
+                    ["إجمالي المتبقي على الفواتير المعتمدة"] = Num(aging.TotalRemaining)
+                },
+                ["آخر الحركات"] = last,
+                ["فرق التسوية مع رصيد النظام"] = Num(st.ReconciliationDifference)
+            }.ToJsonString();
+        }
+
+        // ===== التسليمات المتبقية =====
+
+        private async Task<string> PendingDeliveriesAsync(int limit)
+        {
+            limit = Math.Clamp(limit, 1, 20);
+            var lines = await _reports.GetPendingDeliveriesAsync();
+            var rows = new JsonArray();
+            foreach (var line in lines.Take(limit))
+            {
+                rows.Add(new JsonObject
+                {
+                    ["العميل"] = line.CustomerName,
+                    ["أمر البيع"] = line.OrderNumber,
+                    ["تاريخ الأمر"] = Date(line.OrderDate),
+                    ["الصنف"] = line.ItemName,
+                    ["الوحدة"] = line.UnitName,
+                    ["المطلوب"] = Num(line.OrderedQty),
+                    ["المسلّم"] = Num(line.DeliveredQty),
+                    ["المتبقي للعميل"] = Num(line.RemainingQty),
+                    ["المتاح الآن"] = Num(line.AvailableQty),
+                    ["الحالة"] = line.Readiness
+                });
+            }
+            return new JsonObject
+            {
+                ["إجمالي السطور المتبقية"] = lines.Count,
+                ["جاهز للتسليم"] = lines.Count(l => l.ReadinessKind == "ok"),
+                ["متاح جزئيًا"] = lines.Count(l => l.ReadinessKind == "wait"),
+                ["بانتظار مخزون"] = lines.Count(l => l.ReadinessKind == "bad"),
+                ["السطور"] = rows
+            }.ToJsonString();
+        }
+
+        // ===== فتح الشاشات =====
+        // سجل مبيّض: مفتاح الشاشة ← (العنوان، المسار، كود الصلاحية).
+        // النموذج لا يمرر رابطًا أبدًا؛ المسار يبنى هنا خادميًا فقط.
+        private static readonly Dictionary<string, (string Label, string Route, string Permission)> Screens = new()
+        {
+            ["customer_statement"] = ("كشف حساب عميل", "/reports/customer-statement", "SCR_RPT_CUST_STATEMENT"),
+            ["supplier_statement"] = ("كشف حساب مورد", "/reports/supplier-statement", "SCR_RPT_SUP_STATEMENT"),
+            ["customers"] = ("العملاء", "/customers", "SCR_CUSTOMERS"),
+            ["suppliers"] = ("الموردون", "/suppliers", "SCR_SUPPLIERS"),
+            ["items"] = ("الأصناف والمنتجات", "/items", "SCR_ITEMS"),
+            ["price_lists"] = ("قوائم الأسعار", "/pricelists", "SCR_PRICELISTS"),
+            ["boms"] = ("وصفات التصنيع", "/boms", "SCR_BOM"),
+            ["production_orders"] = ("أوامر الإنتاج", "/production-orders", "SCR_PRODORD"),
+            ["material_issues"] = ("صرف الخامات", "/material-issues", "SCR_MATISS"),
+            ["sales_invoices"] = ("فواتير المبيعات", "/sales-invoices", "SCR_SINV"),
+            ["purchase_invoices"] = ("فواتير المشتريات", "/purchase-invoices", "SCR_PINV"),
+            ["stock"] = ("أرصدة المخزون", "/stock", "SCR_STOCK"),
+            ["reports"] = ("مركز التقارير", "/reports", "SCR_RPT"),
+            ["executive_dashboard"] = ("لوحة القيادة التنفيذية", "/reports/executive", "SCR_RPT_EXEC"),
+            ["kpi_dashboard"] = ("لوحة المؤشرات التنفيذية", "/reports/kpi", "SCR_RPT_KPI"),
+            ["settings"] = ("إعدادات النظام", "/settings", "SCR_SETTINGS"),
+            ["assistant_settings"] = ("إعدادات المساعد الذكي", "/settings?tab=ai", "SCR_SETTINGS"),
+            ["question_log"] = ("سجل أسئلة المساعد", "/ai/question-log", "SCR_AI_LOG"),
+            ["dashboard"] = ("لوحة المعلومات", "/dashboard", "SCR_AI"),
+            ["pending_deliveries"] = ("تسليمات متبقية", "/reports/pending-deliveries", "SCR_RPT_PENDING_DELIVERY"),
+        };
+
+        private async Task<string> OpenScreenAsync(
+            string screenKey, string partyName, string documentNumber, ToolContext ctx)
+        {
+            if (!Screens.TryGetValue(screenKey.Trim().ToLowerInvariant(), out var screen))
+                return Error("شاشة غير معروفة.");
+            if (!ctx.Can(screen.Permission))
+                return Error($"ليس لديك صلاحية عرض شاشة «{screen.Label}».");
+
+            var route = screen.Route;
+            var label = $"فتح شاشة {screen.Label}";
+
+            // مستند برقمه: فاتورة أو سند يفتح مباشرة إن وجد.
+            if (!string.IsNullOrWhiteSpace(documentNumber)
+                && screenKey is "sales_invoices" or "purchase_invoices")
+            {
+                var isSales = screenKey == "sales_invoices";
+                using var connection = CreateConnection();
+                var id = await connection.QueryFirstOrDefaultAsync<int?>(
+                    isSales
+                        ? "SELECT InvoiceID FROM dbo.SalesInvoices WHERE InvoiceNumber = @Number"
+                        : "SELECT InvoiceID FROM dbo.PurchaseInvoices WHERE InvoiceNumber = @Number",
+                    new { Number = documentNumber.Trim() });
+                if (id is null)
+                    return Error($"لا توجد فاتورة برقم {documentNumber.Trim()}.");
+                route = isSales ? $"/sales-invoices/view/{id}" : $"/purchase-invoices/view/{id}";
+                label = $"فتح الفاتورة {documentNumber.Trim()}";
+            }
+            // طرف بعينه: كشف حسابه محددًا مسبقًا أو بطاقته.
+            else if (!string.IsNullOrWhiteSpace(partyName)
+                && screenKey is "customer_statement" or "supplier_statement" or "customers" or "suppliers")
+            {
+                var isCustomer = screenKey is "customer_statement" or "customers";
+                using var connection = CreateConnection();
+                var party = await connection.QueryFirstOrDefaultAsync<(int Id, string Name)?>(
+                    isCustomer
+                        ? @"SELECT TOP 1 CustomerID AS Id, CustomerNameAr AS Name FROM dbo.Customers
+                            WHERE CustomerNameAr LIKE @Like OR CustomerCode LIKE @Like ORDER BY CustomerNameAr"
+                        : @"SELECT TOP 1 SupplierID AS Id, SupplierNameAr AS Name FROM dbo.Suppliers
+                            WHERE SupplierNameAr LIKE @Like OR SupplierCode LIKE @Like ORDER BY SupplierNameAr",
+                    new { Like = Like(partyName) });
+                if (party is null)
+                    return Error(isCustomer ? "لا يوجد عميل يطابق الاسم." : "لا يوجد مورد يطابق الاسم.");
+                route = screenKey switch
+                {
+                    "customer_statement" => $"/reports/customer-statement?customerId={party.Value.Id}",
+                    "supplier_statement" => $"/reports/supplier-statement?supplierId={party.Value.Id}",
+                    "customers" => $"/customers/view/{party.Value.Id}",
+                    _ => $"/suppliers/view/{party.Value.Id}"
+                };
+                label = screenKey is "customer_statement" or "supplier_statement"
+                    ? $"فتح كشف حساب {party.Value.Name}"
+                    : $"فتح بطاقة {party.Value.Name}";
+            }
+
+            if (ctx.Actions.All(a => a.Route != route))
+                ctx.Actions.Add(new AiNavigationAction { Label = label, Route = route });
+            return new JsonObject
+            {
+                ["زر فتح الشاشة"] = label,
+                ["ملحوظة"] = "سيظهر زر للمستخدم أسفل إجابتك يفتح الشاشة عند ضغطه؛ أخبره بذلك باختصار ولا تذكر أي رابط."
+            }.ToJsonString();
+        }
+
     }
 }

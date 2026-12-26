@@ -24,6 +24,8 @@ namespace YKCoatings.Services
             public int ItemID { get; set; }
             public int UnitID { get; set; }
             public int EffectiveWarehouseID { get; set; }
+            public string? ItemNameAr { get; set; }
+            public string? WarehouseNameAr { get; set; }
             public int PrimaryUnitID { get; set; }
             public int? SecondaryUnitID { get; set; }
             public decimal? ConversionFactor { get; set; }
@@ -143,10 +145,12 @@ namespace YKCoatings.Services
             var lines = (await connection.QueryAsync<InvoicePostingLine>(
                 @"SELECT d.InvoiceDetailID, d.LineNumber, d.ItemID, d.UnitID,
                          COALESCE(d.WarehouseID,si.WarehouseID) AS EffectiveWarehouseID,
-                         d.Quantity, i.PrimaryUnitID, i.SecondaryUnitID, i.ConversionFactor
+                         d.Quantity, i.PrimaryUnitID, i.SecondaryUnitID, i.ConversionFactor,
+                         i.ItemNameAr, w.WarehouseNameAr
                   FROM dbo.SalesInvoiceDetails d WITH (UPDLOCK, HOLDLOCK)
                   INNER JOIN dbo.SalesInvoices si ON si.InvoiceID=d.InvoiceID
                   INNER JOIN dbo.Items i ON i.ItemID=d.ItemID
+                  LEFT JOIN dbo.Warehouses w ON w.WarehouseID=COALESCE(d.WarehouseID,si.WarehouseID)
                   WHERE d.InvoiceID=@InvoiceID
                   ORDER BY d.ItemID, COALESCE(d.WarehouseID,si.WarehouseID), d.LineNumber, d.InvoiceDetailID",
                 new { InvoiceID = invoiceId }, transaction)).ToList();
@@ -193,6 +197,8 @@ namespace YKCoatings.Services
                 var warehouseId = group.Key.EffectiveWarehouseID;
                 var primaryUnitId = group.Key.PrimaryUnitID;
                 var orderedLines = group.OrderBy(x => x.Line.LineNumber).ThenBy(x => x.Line.InvoiceDetailID).ToList();
+                var itemName = orderedLines.First().Line.ItemNameAr ?? $"صنف {itemId}";
+                var warehouseName = orderedLines.First().Line.WarehouseNameAr ?? $"مخزن {warehouseId}";
                 var requestedQty = orderedLines.Sum(x => x.PrimaryQuantity);
 
                 var balance = await connection.QueryFirstOrDefaultAsync<InventoryBalanceForPosting>(
@@ -202,21 +208,21 @@ namespace YKCoatings.Services
                     new { ItemID = itemId, WarehouseID = warehouseId }, transaction);
 
                 if (balance == null)
-                    throw new InvalidOperationException($"لا يوجد رصيد للصنف {itemId} في المخزن {warehouseId}.");
+                    throw new InvalidOperationException($"لا يوجد رصيد للصنف «{itemName}» في مخزن «{warehouseName}».");
                 if (balance.CurrentQty < 0 || balance.ReservedQty < 0 || balance.ReservedQty > balance.CurrentQty)
-                    throw new InvalidOperationException($"رصيد الصنف {itemId} في المخزن {warehouseId} غير متزن؛ أوقفنا الترحيل.");
+                    throw new InvalidOperationException($"رصيد الصنف «{itemName}» في مخزن «{warehouseName}» غير متزن؛ أوقفنا الترحيل.");
 
                 var availableQty = balance.CurrentQty - balance.ReservedQty;
                 if (requestedQty - availableQty > StockQuantityTolerance)
                     throw new InvalidOperationException(
-                        $"الرصيد المتاح للصنف {itemId} في المخزن {warehouseId} غير كافٍ. المتاح {availableQty:#,##0.####} والمطلوب {requestedQty:#,##0.####}.");
+                        $"الرصيد المتاح للصنف «{itemName}» في مخزن «{warehouseName}» غير كافٍ. المتاح {availableQty:#,##0.####} والمطلوب {requestedQty:#,##0.####}. خفّض كمية الفاتورة إلى المتاح وسيبقى الباقي على أمر البيع.");
 
                 var layerSet = await LoadFifoLayersAsync(
                     connection, transaction, itemId, warehouseId, balance.CurrentQty);
                 var layers = layerSet.Layers;
                 var remainingLayers = layers.Sum(x => x.RemainingQty);
                 if (Math.Abs(remainingLayers - balance.CurrentQty) > StockQuantityTolerance)
-                    throw new InvalidOperationException($"طبقات التكلفة لا تطابق رصيد الصنف {itemId} في المخزن {warehouseId}.");
+                    throw new InvalidOperationException($"طبقات التكلفة لا تطابق رصيد الصنف «{itemName}» في مخزن «{warehouseName}».");
 
                 var startingBalance = balance.CurrentQty;
                 var runningBalance = startingBalance;
@@ -241,7 +247,7 @@ namespace YKCoatings.Services
                         if (allocated <= 0) continue;
                         if (layer.UnitCost <= 0)
                             throw new InvalidOperationException(
-                                $"طبقة FIFO للصنف {itemId} في المخزن {warehouseId} بلا تكلفة موجبة؛ صحّح تكلفة الوارد قبل اعتماد الفاتورة.");
+                                $"طبقة FIFO للصنف «{itemName}» في مخزن «{warehouseName}» بلا تكلفة موجبة؛ صحّح تكلفة الوارد قبل اعتماد الفاتورة.");
 
                         var balanceBefore = runningBalance;
                         var costBefore = runningAverageCost;
@@ -340,7 +346,7 @@ namespace YKCoatings.Services
                                 WarehouseID = warehouseId
                             }, transaction);
                         if (affected != 1)
-                            throw new InvalidOperationException($"تعذر تحديث رصيد الباتش للصنف {itemId} في المخزن {warehouseId}.");
+                            throw new InvalidOperationException($"تعذر تحديث رصيد الباتش للصنف «{itemName}» في مخزن «{warehouseName}».");
                     }
                 }
                 else
@@ -364,7 +370,7 @@ namespace YKCoatings.Services
                               WHERE BatchBalanceID=@BatchBalanceID AND CurrentQty>=@Quantity",
                             new { Quantity = quantity, BatchBalanceID = batch.BatchBalanceID }, transaction);
                         if (affected != 1)
-                            throw new InvalidOperationException($"رصيد الباتش {batchConsumption.Key} لا يطابق حركة FIFO للصنف {itemId}.");
+                            throw new InvalidOperationException($"رصيد الباتش {batchConsumption.Key} لا يطابق حركة FIFO للصنف «{itemName}».");
                     }
                 }
 
@@ -384,7 +390,7 @@ namespace YKCoatings.Services
                         StartingBalance = startingBalance
                     }, transaction);
                 if (balanceUpdated != 1)
-                    throw new InvalidOperationException($"تغير رصيد الصنف {itemId} أثناء ترحيل الفاتورة؛ أوقفنا الاعتماد.");
+                    throw new InvalidOperationException($"تغير رصيد الصنف «{itemName}» أثناء ترحيل الفاتورة؛ أوقفنا الاعتماد.");
             }
         }
 

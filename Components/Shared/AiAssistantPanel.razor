@@ -3,6 +3,7 @@
 @using YKCoatings.Helpers
 @inject AiAssistantService AiAssistant
 @inject UserSessionService UserSession
+@inject NavigationManager Navigation
 
 @if (_available)
 {
@@ -57,7 +58,18 @@
                     }
                     else
                     {
-                        <div class="ai-msg ai-msg-assistant ai-md">@((MarkupString)AiMarkdown.ToHtml(turn.Content))</div>
+                        <div class="ai-msg ai-msg-assistant ai-md">
+                            @((MarkupString)AiMarkdown.ToHtml(turn.Content))
+                            @if (turn.Actions.Count > 0)
+                            {
+                                <div class="ai-actions">
+                                    @foreach (var action in turn.Actions)
+                                    {
+                                        <button type="button" class="ai-action-btn" @onclick="() => OpenScreen(action.Route)">@action.Label</button>
+                                    }
+                                </div>
+                            }
+                        </div>
                     }
                 }
                 @if (_busy)
@@ -197,6 +209,12 @@
         background: #d4af37; color: #0a0f1e; font-weight: 700; font-size: .92rem;
     }
     .ai-send:disabled { opacity: .5; cursor: default; }
+    .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .ai-action-btn {
+        border: 1px solid #b8912f; border-radius: 10px; padding: 7px 14px; cursor: pointer;
+        background: #0a0f1e; color: #d4af37; font-weight: 700; font-size: .88rem; font-family: inherit;
+    }
+    .ai-action-btn:hover { background: #131b31; }
 </style>
 
 @code {
@@ -224,6 +242,13 @@
     }
 
     private void TogglePanel() => _open = !_open;
+
+    // التنقل لا يحدث إلا بضغط المستخدم على الزر؛ المسار من سجل خادمي مبيّض.
+    private void OpenScreen(string route)
+    {
+        _open = false;
+        Navigation.NavigateTo(route);
+    }
 
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
@@ -255,7 +280,7 @@
             var history = _turns.Take(_turns.Count - 1).ToList();
             var result = await AiAssistant.AskAsync(question, history);
             if (result.Success)
-                _turns.Add(new AiChatTurn { Role = "assistant", Content = result.Answer });
+                _turns.Add(new AiChatTurn { Role = "assistant", Content = result.Answer, Actions = result.Actions });
             else
                 _error = result.ErrorMessage ?? "تعذر الحصول على إجابة حاليًا.";
         }

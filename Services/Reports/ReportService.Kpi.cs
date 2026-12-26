@@ -104,6 +104,7 @@ namespace YKCoatings.Services
             var canCheques = await HasViewAsync("SCR_RPT_CHEQUES");
             var canReorder = await HasViewAsync("SCR_RPT_REORDER");
             var canPurchaseOpen = await HasViewAsync("SCR_RPT_PO_OPEN");
+            var canPendingDeliveries = await HasViewAsync(PendingDeliveryCode);
 
             static decimal? Change(decimal current, decimal previous) =>
                 previous == 0 ? null : (current - previous) / Math.Abs(previous) * 100m;
@@ -144,6 +145,13 @@ namespace YKCoatings.Services
                 tableRows.Add(new object?[] { "أصناف تحت حد إعادة الطلب (عدد)", k.BelowReorder, null, null, "من الأصناف المحدد لها حد إعادة طلب" });
             if (canPurchaseOpen)
                 tableRows.Add(new object?[] { "مستندات شراء معلقة (عدد)", k.PendingPurchaseDocs, null, null, "طلبات معتمدة لم تُنفذ + استلامات غير مفوترة" });
+            if (canPendingDeliveries)
+            {
+                var pendingDeliveries = await QueryPendingDeliveriesAsync();
+                var ready = pendingDeliveries.Count(l => l.ReadinessKind == "ok");
+                tableRows.Add(new object?[] { "تسليمات متبقية للعملاء (عدد)", pendingDeliveries.Count, null, null,
+                    $"سطور أوامر بيع متبقية، منها {ready} جاهز للتسليم الآن" });
+            }
 
             // عمود التغير يظهر فقط إن وجدت قيمة تغير حقيقية واحدة على الأقل.
             var showChange = tableRows.Any(r => r[3] is not null);

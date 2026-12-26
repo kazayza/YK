@@ -1,6 +1,7 @@
 using Dapper;
 using ClosedXML.Excel;
 using Microsoft.Extensions.Logging;
+using YKCoatings.Helpers;
 using YKCoatings.Models;
 using SqlConnection = Microsoft.Data.SqlClient.SqlConnection;
 using SqlTransaction = Microsoft.Data.SqlClient.SqlTransaction;
@@ -207,7 +208,7 @@ WHERE so.SalesOrderID=@ID";
         {
             await RequireCurrentSalesOrderPermissionAsync(p => p.CanView, "ليس لديك صلاحية عرض أوامر البيع.");
             using var connection = CreateConnection();
-            var sql = @"
+            var sql = $@"
 SELECT
     sod.SODetailID AS SODetailID,
     sod.SalesOrderID,
@@ -233,10 +234,13 @@ SELECT
     NULL AS ExpectedDate,
     ISNULL(sod.LineStatus,1) AS LineStatus,
     sod.Notes,
-    0 AS AvailableQty
+    ISNULL(ib.AvailableQty,0) / {UnitFactorSql.Expr("sod", "i")} AS AvailableQty
 FROM dbo.SalesOrderDetails sod
+INNER JOIN dbo.SalesOrders so ON so.SalesOrderID=sod.SalesOrderID
 INNER JOIN dbo.Items i ON sod.ItemID=i.ItemID
 INNER JOIN dbo.Units u ON sod.UnitID=u.UnitID
+LEFT JOIN dbo.InventoryBalance ib ON ib.ItemID=sod.ItemID
+    AND ib.WarehouseID=so.WarehouseID
 WHERE sod.SalesOrderID=@ID
 ORDER BY sod.LineNumber";
             var result = await connection.QueryAsync<SalesOrderDetailDto>(sql, new { ID = salesOrderId });

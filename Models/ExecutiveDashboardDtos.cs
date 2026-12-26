@@ -23,6 +23,7 @@ namespace YKCoatings.Models
         public bool CanReorder { get; set; }
         public bool CanCheques { get; set; }
         public bool CanPending { get; set; }
+        public bool CanPendingDeliveries { get; set; }
         public bool CanLatestDocuments { get; set; }
 
         public List<ExecutiveKpiDto> Kpis { get; set; } = new();
@@ -96,6 +97,8 @@ namespace YKCoatings.Models
         public List<ExecutiveShortageDto> TopShortages { get; set; } = new();
         public int PendingCount { get; set; }
         public string PendingDetail { get; set; } = "";
+        public int PendingDeliveryLines { get; set; }
+        public int PendingDeliveryReadyLines { get; set; }
         public int ChequesDueCount { get; set; }
         public decimal ChequesDueAmount { get; set; }
     }

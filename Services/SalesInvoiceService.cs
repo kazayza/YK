@@ -2,6 +2,7 @@ using System.Data;
 using Dapper;
 using ClosedXML.Excel;
 using Microsoft.Extensions.Logging;
+using YKCoatings.Helpers;
 using YKCoatings.Models;
 using SqlConnection = Microsoft.Data.SqlClient.SqlConnection;
 
@@ -259,7 +260,7 @@ SELECT
     so.WarehouseID
 FROM dbo.SalesOrders so
 INNER JOIN dbo.Customers c ON c.CustomerID=so.CustomerID
-WHERE so.SOStatus=3
+WHERE so.SOStatus IN (3,5,6)
   AND ISNULL(so.ExchangeRate,1)=1
   AND (ISNULL(so.CurrencyID,0)=0 OR EXISTS
        (SELECT 1 FROM dbo.Currencies cur
@@ -273,7 +274,8 @@ ORDER BY so.SODate DESC, so.SalesOrderID DESC;";
         // ==========================================
         // سطور أمر البيع المعتمد المتاحة للتحميل إلى الفاتورة
         // ==========================================
-        public async Task<List<SalesOrderLineForInvoiceDto>> GetSalesOrderLinesForInvoiceAsync(int salesOrderId, int userId)
+        public async Task<List<SalesOrderLineForInvoiceDto>> GetSalesOrderLinesForInvoiceAsync(
+            int salesOrderId, int userId, int? warehouseId = null)
         {
             await RequireInvoicePermissionAsync(userId, p => p.CanView && (p.CanAdd || p.CanEdit),
                 "لا تملك صلاحية تحميل سطور أمر البيع إلى فاتورة المبيعات.");
@@ -281,7 +283,7 @@ ORDER BY so.SODate DESC, so.SalesOrderID DESC;";
 
             using var connection = CreateConnection();
             await EnsureLinkedSalesOrderLocalCurrencyAsync(connection, null, salesOrderId);
-            const string sql = @"
+            var sql = $@"
 SELECT
     sod.SODetailID AS SalesOrderDetailID,
     sod.SalesOrderID,
@@ -292,10 +294,12 @@ SELECT
     i.ItemNameAr,
     sod.UnitID,
     u.UnitNameAr AS UnitName,
-    so.WarehouseID,
+    COALESCE(@WarehouseID, so.WarehouseID) AS WarehouseID,
+    w.WarehouseNameAr AS WarehouseName,
     sod.OrderedQty,
     ISNULL(sod.DeliveredQty,0) AS DeliveredQty,
     ISNULL(sod.RemainingQty, sod.OrderedQty-ISNULL(sod.DeliveredQty,0)) AS RemainingQty,
+    ISNULL(ib.AvailableQty,0) / {UnitFactorSql.Expr("sod", "i")} AS AvailableQty,
     ISNULL(sod.UnitPrice,0) AS UnitPrice,
     ISNULL(sod.DiscountPercent,0) AS DiscountPercent,
     ISNULL(sod.TaxRate,0) AS TaxRate
@@ -303,16 +307,21 @@ FROM dbo.SalesOrders so
 INNER JOIN dbo.SalesOrderDetails sod ON sod.SalesOrderID=so.SalesOrderID
 INNER JOIN dbo.Items i ON i.ItemID=sod.ItemID
 INNER JOIN dbo.Units u ON u.UnitID=sod.UnitID
-WHERE so.SalesOrderID=@SalesOrderID AND so.SOStatus=3
+LEFT JOIN dbo.InventoryBalance ib ON ib.ItemID=sod.ItemID
+    AND ib.WarehouseID=COALESCE(@WarehouseID, so.WarehouseID)
+LEFT JOIN dbo.Warehouses w ON w.WarehouseID=COALESCE(@WarehouseID, so.WarehouseID)
+WHERE so.SalesOrderID=@SalesOrderID AND so.SOStatus IN (3,5,6)
 ORDER BY sod.LineNumber, sod.SODetailID;";
 
             var lines = (await connection.QueryAsync<SalesOrderLineForInvoiceDto>(sql,
-                new { SalesOrderID = salesOrderId })).ToList();
+                new { SalesOrderID = salesOrderId, WarehouseID = warehouseId })).ToList();
             foreach (var line in lines)
             {
-                // لا نفترض أن كامل المتبقي أو كامل المطلوب هو كمية الفوترة.
-                line.IsSelected = false;
-                line.InvoiceQty = 0;
+                // الصرف على مراحل: الافتراضي الأقل من المتبقي والمتاح
+                // بالمخزن، فيُصرف الموجود ويبقى الباقي حقًا للعميل على الأمر.
+                line.InvoiceQty = Math.Min(
+                    Math.Max(line.RemainingQty, 0), Math.Max(line.AvailableQty, 0));
+                line.IsSelected = line.InvoiceQty > 0;
                 line.InvoiceUnitPrice = line.UnitPrice;
             }
             return lines;
@@ -392,8 +401,8 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                         new { SalesOrderID = orderId }, transaction);
                     if (order.CustomerID <= 0)
                         throw new KeyNotFoundException("أمر البيع المرتبط غير موجود.");
-                    if (order.SOStatus != 3)
-                        throw new InvalidOperationException("لا يمكن إنشاء الفاتورة من أمر بيع غير معتمد.");
+                    if (order.SOStatus is not (3 or 5 or 6))
+                        throw new InvalidOperationException("لا يمكن إنشاء الفاتورة إلا من أمر بيع معتمد أو قيد التجهيز أو مسلّم جزئياً.");
                     await LocalCurrencyGuard.EnsureLocalCurrencyAsync(
                         connection, transaction, order.CurrencyID, order.ExchangeRate);
                     if (order.CustomerID != header.CustomerID)
@@ -423,13 +432,20 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                           INNER JOIN dbo.SalesOrders so WITH (UPDLOCK, HOLDLOCK) ON so.SalesOrderID=sod.SalesOrderID
                           INNER JOIN dbo.Items i ON i.ItemID=sod.ItemID
                           INNER JOIN dbo.Units u ON u.UnitID=sod.UnitID
-                          WHERE sod.SalesOrderID=@SalesOrderID AND so.SOStatus=3
+                          WHERE sod.SalesOrderID=@SalesOrderID AND so.SOStatus IN (3,5,6)
                             AND sod.SODetailID IN @OrderDetailIDs
                           ORDER BY sod.LineNumber, sod.SODetailID",
                         new { SalesOrderID = orderId, OrderDetailIDs = orderDetailIds }, transaction)).ToList();
 
                     if (storedOrderLines.Count != requestedOrderLines.Count)
                         throw new InvalidOperationException("تغيرت سطور أمر البيع أو لم تعد تتبع الأمر المحدد؛ أعد تحميل الأمر.");
+                    foreach (var req in requestedOrderLines)
+                    {
+                        var stored = storedOrderLines.First(l => l.SalesOrderDetailID == req.SalesOrderDetailID);
+                        if (req.InvoiceQty > stored.RemainingQty + 0.00005m)
+                            throw new InvalidOperationException(
+                                $"كمية فوترة «{stored.ItemNameAr}» ({req.InvoiceQty:#,##0.####}) تتجاوز المتبقي من أمر البيع ({stored.RemainingQty:#,##0.####}).");
+                    }
                     // Tax follows the approved order lines even if tax was later disabled.
                     header.IsTaxable = storedOrderLines.Any(l => l.TaxRate > 0);
                     header.TaxRate = storedOrderLines.Max(l => l.TaxRate);
@@ -784,7 +800,7 @@ ORDER BY sod.LineNumber, sod.SODetailID;";
                                  ISNULL(sod.TaxRate,0) AS TaxRate
                           FROM dbo.SalesOrderDetails sod WITH (UPDLOCK, HOLDLOCK)
                           INNER JOIN dbo.SalesOrders so WITH (UPDLOCK, HOLDLOCK)
-                              ON so.SalesOrderID=sod.SalesOrderID AND so.SOStatus=3
+                              ON so.SalesOrderID=sod.SalesOrderID AND so.SOStatus IN (3,5,6)
                           WHERE sod.SODetailID=@SODetailID AND sod.SalesOrderID=@SalesOrderID",
                         new { SODetailID = detail.SalesOrderDetailID, SalesOrderID = invoice.SalesOrderID }, transaction);
 
@@ -1137,6 +1153,9 @@ WHERE InvoiceDetailID=@ID",
                 customerId = info.CustomerID;
                 isTaxable = info.IsTaxable;
 
+                await SalesOrderDeliveryTracker.ValidateInvoiceWithinRemainingAsync(
+                    connection, transaction, invoiceId);
+
                 var statusUpdated = await connection.ExecuteAsync(
                     @"UPDATE dbo.SalesInvoices
                       SET InvoiceStatus=3, PaymentStatus=1,
@@ -1303,6 +1322,9 @@ WHERE InvoiceDetailID=@ID",
                     }, transaction);
                 if (journalPeriodIsOpen != 1)
                     throw new InvalidOperationException("سنة أو فترة قيد فاتورة المبيعات مغلقة أو لا تطابق تاريخ القيد؛ أُلغي الاعتماد.");
+
+                await SalesOrderDeliveryTracker.ApplyApprovedInvoiceAsync(
+                    connection, transaction, invoiceId, userId);
 
                 transaction.Commit();
             }

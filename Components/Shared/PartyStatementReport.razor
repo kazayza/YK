@@ -1,0 +1,570 @@
+@using YKCoatings.Models
+@using YKCoatings.Helpers
+@inject PartyStatementService StatementService
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<PartyStatementReport> Logger
+
+@*
+    شاشة كشف حساب طرف في التقارير (عميل أو مورد):
+    اختيار الطرف بالبحث، فترة باختصارات، بطاقات ملخص وأعمار ذمم،
+    حركات برصيد جارٍ، طباعة وExcel من نفس البيانات المعروضة.
+    الحساب نفسه حساب تبويب كشف الحساب في بطاقة الطرف.
+*@
+
+<PageTitle>@Title</PageTitle>
+
+@if (!UserSession.IsLoggedIn)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>يجب تسجيل الدخول</h4></div>
+}
+else if (isCheckingPermission)
+{
+    <div class="loading-luxury" dir="rtl"><div class="loader-luxury"></div><p>جاري التحقق من الصلاحية...</p></div>
+}
+else if (permissions?.CanView != true)
+{
+    <div class="no-access-luxury" dir="rtl">
+        <h4>لا توجد صلاحية لعرض هذا التقرير</h4>
+        <p>اطلب من مدير النظام منحك صلاحية «عرض» على تقرير «@Title» (@Code) من شاشة إدارة الصلاحيات.</p>
+        <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>عودة إلى مركز التقارير</button>
+    </div>
+}
+else
+{
+    <div class="stmt-page" dir="rtl">
+        <div class="luxury-header-hybrid">
+            <div class="lh-gold-line"></div>
+            <div class="lh-content">
+                <div class="lh-right">
+                    <div class="lh-logo-wrap"><img src="/images/yk-icon-gold.png" alt="YK" class="lh-logo" /></div>
+                    <div class="lh-text">
+                        <h2 class="lh-title">@Title</h2>
+                        <p class="lh-subtitle">@(IsCustomer ? "حركات العميل المعتمدة ورصيده الجاري وأعمار ذمته" : "حركات المورد المعتمدة ورصيده الجاري وأعمار ذمته")</p>
+                    </div>
+                </div>
+                <div class="lh-actions">
+                    <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>مركز التقارير</button>
+                    @if (permissions.CanPrint)
+                    {
+                        <button class="btn-luxury btn-ghost-luxury" @onclick="PrintAsync" disabled="@(statement is null || isLoading)">طباعة</button>
+                    }
+                    @if (permissions.CanExport)
+                    {
+                        <button class="btn-luxury btn-export-luxury" @onclick="ExportAsync" disabled="@(statement is null || isLoading || isExporting)">Excel</button>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="filter-luxury stmt-filters">
+            <div class="stmt-picker">
+                <input type="text" class="stmt-search" placeholder="@(IsCustomer ? "ابحث عن عميل بالاسم أو الكود أو الهاتف..." : "ابحث عن مورد بالاسم أو الكود أو الهاتف...")"
+                       @bind="searchTerm" @bind:event="oninput" @bind:after="SearchAsync" />
+                @if (showResults)
+                {
+                    <div class="stmt-results">
+                        @if (searchResults.Count == 0)
+                        {
+                            <div class="stmt-result-empty">@(IsCustomer ? "لا يوجد عميل يطابق البحث" : "لا يوجد مورد يطابق البحث")</div>
+                        }
+                        @foreach (var party in searchResults)
+                        {
+                            <button class="stmt-result" @onclick="() => SelectPartyAsync(party)">
+                                <span class="stmt-result-name">@party.PartyName</span>
+                                <span class="stmt-result-meta">@party.PartyCode@(string.IsNullOrWhiteSpace(party.Phone) ? "" : $" — {party.Phone}") — الرصيد الحالي @Money(party.CurrentBalance) ج.م</span>
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="select-wrap-luxury">
+                <select @bind="preset" @bind:after="ApplyPresetAsync">
+                    <option value="month">هذا الشهر</option>
+                    <option value="lastmonth">الشهر الماضي</option>
+                    <option value="quarter">هذا الربع</option>
+                    <option value="year">منذ بداية السنة</option>
+                    <option value="all">كل الفترة</option>
+                    <option value="custom">فترة مخصصة</option>
+                </select>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+            </div>
+            <label class="stmt-date-label">من
+                <input type="date" class="stmt-date" @bind="fromDate" @bind:after="MarkCustom" />
+            </label>
+            <label class="stmt-date-label">إلى
+                <input type="date" class="stmt-date" @bind="toDate" @bind:after="MarkCustom" />
+            </label>
+            <button class="btn-luxury btn-primary-luxury" @onclick="LoadAsync" disabled="@(isLoading || selectedParty is null)">
+                @(isLoading ? "جاري التحميل..." : "عرض الكشف")
+            </button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(loadError))
+        {
+            <div class="msg-luxury msg-error" role="alert">@loadError</div>
+        }
+        else if (selectedParty is null)
+        {
+            <div class="stmt-empty">@(IsCustomer ? "اختر عميلًا من البحث أعلاه لعرض كشف حسابه." : "اختر موردًا من البحث أعلاه لعرض كشف حسابه.")</div>
+        }
+        else if (isLoading)
+        {
+            <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري إعداد الكشف...</p></div>
+        }
+        else if (statement is not null)
+        {
+            <div class="stmt-party-head">
+                <div>
+                    <div class="stmt-party-name">@statement.PartyName</div>
+                    <div class="stmt-party-meta">الكود: @statement.PartyCode — @PeriodText</div>
+                </div>
+                <div class="stmt-party-balance">
+                    <span>@(IsCustomer ? "الرصيد الختامي (عليه)" : "الرصيد الختامي (له)")</span>
+                    <strong class="@(statement.ClosingBalance < 0 ? "neg" : "")">@Money(statement.ClosingBalance) ج.م</strong>
+                </div>
+            </div>
+
+            <div class="stmt-cards">
+                <div class="stmt-card"><div class="stmt-card-label">رصيد أول المدة</div><div class="stmt-card-value @(statement.OpeningBalance < 0 ? "neg" : "")">@Money(statement.OpeningBalance)</div></div>
+                <div class="stmt-card"><div class="stmt-card-label">@(IsCustomer ? "إجمالي المدين (عليه)" : "إجمالي المدين (له)")</div><div class="stmt-card-value">@Money(statement.TotalDebit)</div></div>
+                <div class="stmt-card"><div class="stmt-card-label">@(IsCustomer ? "إجمالي الدائن (له)" : "إجمالي الدائن (منه)")</div><div class="stmt-card-value">@Money(statement.TotalCredit)</div></div>
+                <div class="stmt-card"><div class="stmt-card-label">الرصيد الختامي</div><div class="stmt-card-value @(statement.ClosingBalance < 0 ? "neg" : "")">@Money(statement.ClosingBalance)</div></div>
+                <div class="stmt-card"><div class="stmt-card-label">المتأخر عن الاستحقاق</div><div class="stmt-card-value @(aging is { Overdue: > 0 } ? "neg" : "")">@Money(aging?.Overdue ?? 0)</div><div class="stmt-card-hint">من متبقي الفواتير المعتمدة</div></div>
+            </div>
+
+            @if (aging is not null)
+            {
+                <div class="table-card-luxury">
+                    <div class="card-head-luxury"><h3>أعمار الذمة</h3><span class="stmt-meta">المتبقي على الفواتير المعتمدة: @Money(aging.TotalRemaining) ج.م</span></div>
+                    <div class="table-responsive">
+                        <table class="table-luxury detailed stmt-table">
+                            <thead><tr><th>غير مستحق</th><th>متأخر 1–30 يومًا</th><th>31–60 يومًا</th><th>61–90 يومًا</th><th>أكثر من 90 يومًا</th><th>الإجمالي</th></tr></thead>
+                            <tbody><tr>
+                                <td class="stmt-num">@Money(aging.NotDue)</td>
+                                <td class="stmt-num @(aging.Days1To30 > 0 ? "stmt-neg" : "")">@Money(aging.Days1To30)</td>
+                                <td class="stmt-num @(aging.Days31To60 > 0 ? "stmt-neg" : "")">@Money(aging.Days31To60)</td>
+                                <td class="stmt-num @(aging.Days61To90 > 0 ? "stmt-neg" : "")">@Money(aging.Days61To90)</td>
+                                <td class="stmt-num @(aging.Over90 > 0 ? "stmt-neg" : "")">@Money(aging.Over90)</td>
+                                <td class="stmt-num"><strong>@Money(aging.TotalRemaining)</strong></td>
+                            </tr></tbody>
+                        </table>
+                    </div>
+                </div>
+            }
+
+            <div class="table-card-luxury">
+                <div class="card-head-luxury">
+                    <h3>الحركات</h3>
+                    <span class="stmt-meta">@statement.Lines.Count حركة في الفترة</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table-luxury detailed stmt-table">
+                        <thead>
+                            <tr>
+                                <th class="th-num">#</th><th>التاريخ</th><th>المستند</th><th>بيان</th>
+                                <th class="stmt-num">@(IsCustomer ? "مدين (عليه)" : "مدين (له)")</th>
+                                <th class="stmt-num">@(IsCustomer ? "دائن (له)" : "دائن (منه)")</th>
+                                <th class="stmt-num">الرصيد</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr class="stmt-opening">
+                                <td></td>
+                                <td>@(statement.FromDate?.ToString("yyyy-MM-dd") ?? "—")</td>
+                                <td colspan="2">رصيد أول المدة</td>
+                                <td class="stmt-num"></td><td class="stmt-num"></td>
+                                <td class="stmt-num">@Money(statement.OpeningBalance)</td>
+                            </tr>
+                            @if (statement.Lines.Count == 0)
+                            {
+                                <tr><td colspan="7" class="stmt-empty-cell">لا توجد حركات معتمدة في الفترة المختارة</td></tr>
+                            }
+                            else
+                            {
+                                var start = (currentPage - 1) * PageSize;
+                                var n = start;
+                                @foreach (var line in statement.Lines.Skip(start).Take(PageSize))
+                                {
+                                    n++;
+                                    <tr>
+                                        <td class="td-num">@n</td>
+                                        <td>@line.TransDate.ToString("yyyy-MM-dd")</td>
+                                        <td>
+                                            @if (DocRoute(line) is { } route)
+                                            {
+                                                <a href="@route">@line.DocNumber</a>
+                                            }
+                                            else
+                                            {
+                                                @line.DocNumber
+                                            }
+                                        </td>
+                                        <td>@line.TransType@(string.IsNullOrWhiteSpace(line.StatusName) ? "" : $" — {line.StatusName}")</td>
+                                        <td class="stmt-num">@(line.DebitAmount > 0 ? Money(line.DebitAmount) : "—")</td>
+                                        <td class="stmt-num">@(line.CreditAmount > 0 ? Money(line.CreditAmount) : "—")</td>
+                                        <td class="stmt-num @(line.Balance < 0 ? "stmt-neg" : "")">@Money(line.Balance)</td>
+                                    </tr>
+                                }
+                            }
+                            <tr class="stmt-totals">
+                                <td colspan="4">الإجمالي والرصيد الختامي</td>
+                                <td class="stmt-num">@Money(statement.TotalDebit)</td>
+                                <td class="stmt-num">@Money(statement.TotalCredit)</td>
+                                <td class="stmt-num">@Money(statement.ClosingBalance) ج.م</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                @if (TotalPages > 1)
+                {
+                    <div class="stmt-pager">
+                        <button class="btn-luxury btn-ghost-luxury" @onclick="() => currentPage--" disabled="@(currentPage <= 1)">السابق</button>
+                        <span>صفحة @currentPage من @TotalPages</span>
+                        <button class="btn-luxury btn-ghost-luxury" @onclick="() => currentPage++" disabled="@(currentPage >= TotalPages)">التالي</button>
+                    </div>
+                }
+            </div>
+
+            <div class="table-card-luxury">
+                <div class="card-head-luxury"><h3>التسوية مع رصيد النظام</h3></div>
+                <div class="table-responsive">
+                    <table class="table-luxury detailed stmt-table">
+                        <tbody>
+                            <tr><td>رصيد الكشف عن كل الحركات المعتمدة (دون التقيد بالفترة)</td><td class="stmt-num">@Money(statement.FullStatementBalance) ج.م</td></tr>
+                            <tr><td>الرصيد الحالي في النظام</td><td class="stmt-num">@Money(statement.SystemCurrentBalance) ج.م</td></tr>
+                            <tr class="@(statement.ReconciliationDifference != 0 ? "stmt-diff" : "")">
+                                <td>فرق التسوية (رصيد النظام − رصيد الكشف)</td>
+                                <td class="stmt-num">@Money(statement.ReconciliationDifference) ج.م</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                @if (statement.ReconciliationDifference != 0)
+                {
+                    <div class="stmt-note">يوجد فرق تسوية يلزم مراجعته قبل الاعتماد على أيٍّ من الرصيدين؛ وقد ينشأ لدى المورد عن مستندات غير معتمدة يحتسبها رصيد النظام ولا تظهر في هذا الكشف.</div>
+                }
+            </div>
+
+            @foreach (var note in statement.Notes)
+            {
+                <div class="stmt-note">@note</div>
+            }
+        }
+    </div>
+}
+
+<style>
+    .stmt-page{display:flex;flex-direction:column;gap:16px;font-family:'Tajawal',sans-serif;max-width:1400px;margin:0 auto}
+    .stmt-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    .stmt-picker{position:relative;flex:1 1 340px;min-width:260px}
+    .stmt-search{width:100%;height:42px;border:1.5px solid #e8e2d0;border-radius:12px;padding:0 14px;font-family:'Tajawal';font-size:.85rem;background:#fff;box-sizing:border-box}
+    .stmt-results{position:absolute;top:48px;right:0;left:0;z-index:30;background:#fff;border:1px solid #e8e2d0;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.14);max-height:340px;overflow:auto;padding:6px}
+    .stmt-result{display:flex;flex-direction:column;gap:2px;width:100%;text-align:right;background:none;border:none;border-radius:10px;padding:9px 12px;cursor:pointer;font-family:'Tajawal'}
+    .stmt-result:hover{background:#f8f6f0}
+    .stmt-result-name{font-weight:800;color:#0A0F1E;font-size:.88rem}
+    .stmt-result-meta{color:#6b7280;font-size:.74rem}
+    .stmt-result-empty{color:#6b7280;padding:14px;text-align:center;font-size:.82rem}
+    .stmt-date-label{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;font-weight:700;color:#374151}
+    .stmt-date{height:42px;border:1.5px solid #e8e2d0;border-radius:12px;padding:0 12px;font-family:'Tajawal';font-size:.82rem;background:#fff}
+    .stmt-empty{background:#fff;border:1px dashed #d8cfb4;border-radius:16px;padding:34px;text-align:center;color:#6b7280;font-size:.9rem}
+    .stmt-party-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;background:linear-gradient(135deg,#070B14,#0A0F1E);border:1px solid rgba(212,175,55,.45);border-radius:16px;padding:16px 20px}
+    .stmt-party-name{color:#F5E6C8;font-size:1.15rem;font-weight:900}
+    .stmt-party-meta{color:#8B95A5;font-size:.78rem;margin-top:2px}
+    .stmt-party-balance{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+    .stmt-party-balance span{color:#8B95A5;font-size:.72rem;font-weight:700}
+    .stmt-party-balance strong{color:#D4AF37;font-size:1.35rem;font-variant-numeric:tabular-nums}
+    .stmt-party-balance strong.neg{color:#f87171}
+    .stmt-cards{display:flex;flex-wrap:wrap;gap:12px}
+    .stmt-card{background:#fff;border:1px solid #e8e2d0;border-radius:16px;padding:14px 18px;min-width:170px;flex:1;box-shadow:0 4px 16px rgba(0,0,0,.04)}
+    .stmt-card-label{color:#6b7280;font-size:.74rem;font-weight:700}
+    .stmt-card-value{font-size:1.3rem;font-weight:900;color:#0A0F1E;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+    .stmt-card-value.neg{color:#dc2626}
+    .stmt-card-hint{color:#9ca3af;font-size:.7rem;margin-top:2px}
+    .stmt-meta{color:#6b7280;font-size:.78rem;font-weight:600}
+    .stmt-table{min-width:820px}
+    .stmt-table td.stmt-num,.stmt-table th.stmt-num{text-align:left;direction:ltr;font-variant-numeric:tabular-nums}
+    .stmt-table td.stmt-neg{color:#dc2626;font-weight:700}
+    .stmt-table tr.stmt-opening td{background:#fef9e7;font-weight:700}
+    .stmt-table tr.stmt-totals td{background:linear-gradient(135deg,#070B14,#0A0F1E);color:#F5E6C8;font-weight:900}
+    .stmt-table tr.stmt-diff td{background:#fef2f2;font-weight:800;color:#991b1b}
+    .stmt-empty-cell{text-align:center;color:#6b7280;padding:26px}
+    .stmt-note{color:#6b7280;font-size:.78rem;border-top:1px dashed #d1d5db;padding-top:8px;line-height:1.8}
+    .stmt-pager{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px;font-size:.82rem;font-weight:700;color:#374151}
+</style>
+
+@code {
+    [Parameter, EditorRequired] public bool IsCustomer { get; set; }
+    [SupplyParameterFromQuery(Name = "customerId")] public int? CustomerId { get; set; }
+    [SupplyParameterFromQuery(Name = "supplierId")] public int? SupplierId { get; set; }
+
+    private const int PageSize = 100;
+    private string Code => IsCustomer ? "SCR_RPT_CUST_STATEMENT" : "SCR_RPT_SUP_STATEMENT";
+    private string Title => IsCustomer ? "كشف حساب عميل" : "كشف حساب مورد";
+
+    private ModulePermissionDto? permissions;
+    private bool isCheckingPermission = true;
+    private bool isLoading;
+    private bool isExporting;
+    private string loadError = "";
+
+    private string searchTerm = "";
+    private List<PartyPickerItemDto> searchResults = new();
+    private bool showResults;
+    private PartyPickerItemDto? selectedParty;
+
+    private string preset = "month";
+    private DateTime? fromDate;
+    private DateTime? toDate;
+
+    private PartyStatementDto? statement;
+    private PartyAgingDto? aging;
+    private int currentPage = 1;
+    private int TotalPages => statement is null ? 1
+        : Math.Max(1, (int)Math.Ceiling(statement.Lines.Count / (double)PageSize));
+
+    private string PeriodText =>
+        fromDate.HasValue && toDate.HasValue ? $"الفترة: من {fromDate.Value:yyyy-MM-dd} إلى {toDate.Value:yyyy-MM-dd}"
+        : fromDate.HasValue ? $"من {fromDate.Value:yyyy-MM-dd}"
+        : toDate.HasValue ? $"حتى {toDate.Value:yyyy-MM-dd}"
+        : "كل الفترة";
+
+    private static string Money(decimal value) => value.ToString("#,##0.00");
+
+    protected override async Task OnInitializedAsync()
+    {
+        ApplyPresetDates();
+        if (!UserSession.IsLoggedIn)
+        {
+            isCheckingPermission = false;
+            return;
+        }
+        try
+        {
+            if (!PermissionService.IsLoaded)
+                await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+            permissions = PermissionService.GetModule(Code);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load statement permissions for {Code}.", Code);
+            permissions = null;
+        }
+        finally
+        {
+            isCheckingPermission = false;
+        }
+
+        // تحديد مسبق من رابط (زر المساعد مثلًا): ?customerId= أو ?supplierId=
+        var preselectedId = IsCustomer ? CustomerId : SupplierId;
+        if (permissions?.CanView == true && preselectedId is > 0)
+        {
+            try
+            {
+                var party = IsCustomer
+                    ? await StatementService.GetCustomerPickerAsync(preselectedId.Value)
+                    : await StatementService.GetSupplierPickerAsync(preselectedId.Value);
+                if (party is not null)
+                    await SelectPartyAsync(party);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Preselected party load failed for {Code}.", Code);
+            }
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (permissions?.CanView != true) return;
+        try
+        {
+            searchResults = IsCustomer
+                ? await StatementService.SearchCustomersForStatementAsync(searchTerm)
+                : await StatementService.SearchSuppliersForStatementAsync(searchTerm);
+            showResults = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Party search failed for {Code}.", Code);
+            loadError = "تعذر البحث. أعد المحاولة.";
+        }
+    }
+
+    private async Task SelectPartyAsync(PartyPickerItemDto party)
+    {
+        selectedParty = party;
+        searchTerm = party.PartyName;
+        showResults = false;
+        await LoadAsync();
+    }
+
+    private void MarkCustom() => preset = "custom";
+
+    private async Task ApplyPresetAsync()
+    {
+        ApplyPresetDates();
+        if (selectedParty is not null)
+            await LoadAsync();
+    }
+
+    private void ApplyPresetDates()
+    {
+        var today = DateTime.Today;
+        switch (preset)
+        {
+            case "month":
+                fromDate = new DateTime(today.Year, today.Month, 1); toDate = today; break;
+            case "lastmonth":
+                var first = new DateTime(today.Year, today.Month, 1).AddMonths(-1);
+                fromDate = first; toDate = first.AddMonths(1).AddDays(-1); break;
+            case "quarter":
+                var quarterStartMonth = ((today.Month - 1) / 3) * 3 + 1;
+                fromDate = new DateTime(today.Year, quarterStartMonth, 1); toDate = today; break;
+            case "year":
+                fromDate = new DateTime(today.Year, 1, 1); toDate = today; break;
+            case "all":
+                fromDate = null; toDate = null; break;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (selectedParty is null || permissions?.CanView != true) return;
+        if (fromDate.HasValue && toDate.HasValue && fromDate.Value.Date > toDate.Value.Date)
+        {
+            loadError = "تاريخ بداية الفترة يجب ألا يتجاوز تاريخ نهايتها.";
+            return;
+        }
+        isLoading = true;
+        loadError = "";
+        currentPage = 1;
+        StateHasChanged();
+        try
+        {
+            statement = IsCustomer
+                ? await StatementService.GetCustomerStatementForReportAsync(selectedParty.PartyID, fromDate, toDate)
+                : await StatementService.GetSupplierStatementForReportAsync(selectedParty.PartyID, fromDate, toDate);
+            aging = IsCustomer
+                ? await StatementService.GetCustomerAgingAsync(selectedParty.PartyID)
+                : await StatementService.GetSupplierAgingAsync(selectedParty.PartyID);
+            if (statement is null)
+                loadError = IsCustomer ? "العميل غير موجود." : "المورد غير موجود.";
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            loadError = ex.Message;
+            statement = null;
+        }
+        catch (ArgumentException ex)
+        {
+            loadError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Statement {Code} failed to load.", Code);
+            loadError = "تعذر إعداد الكشف. أعد المحاولة، وإن تكرر الخطأ أبلغ مدير النظام.";
+            statement = null;
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string? DocRoute(PartyStatementLineDto line) => line.DocType switch
+    {
+        "SINV" => $"/sales-invoices/view/{line.DocID}",
+        "PINV" => $"/purchase-invoices/view/{line.DocID}",
+        "RECV" => $"/receipt-vouchers/view/{line.DocID}",
+        "PAYV" => $"/payment-vouchers/view/{line.DocID}",
+        _ => null
+    };
+
+    private ReportTable BuildTable()
+    {
+        var st = statement!;
+        var rows = new List<object?[]>
+        {
+            new object?[] { st.FromDate, "رصيد أول المدة", null, null, null, st.OpeningBalance }
+        };
+        rows.AddRange(st.Lines.Select(l => new object?[]
+        {
+            l.TransDate, $"{l.TransType}{(string.IsNullOrWhiteSpace(l.StatusName) ? "" : $" — {l.StatusName}")}",
+            l.DocNumber,
+            l.DebitAmount > 0 ? l.DebitAmount : null,
+            l.CreditAmount > 0 ? l.CreditAmount : null,
+            l.Balance
+        }));
+
+        var notes = new List<string>(st.Notes)
+        {
+            $"التسوية: رصيد الكشف عن كل الحركات المعتمدة {Money(st.FullStatementBalance)} ج.م، " +
+            $"الرصيد الحالي في النظام {Money(st.SystemCurrentBalance)} ج.م، " +
+            $"فرق التسوية {Money(st.ReconciliationDifference)} ج.م."
+        };
+        if (aging is not null)
+            notes.Add($"أعمار الذمة (المتبقي على الفواتير المعتمدة): غير مستحق {Money(aging.NotDue)}، " +
+                      $"1–30 يومًا {Money(aging.Days1To30)}، 31–60 {Money(aging.Days31To60)}، " +
+                      $"61–90 {Money(aging.Days61To90)}، أكثر من 90 {Money(aging.Over90)}، " +
+                      $"الإجمالي {Money(aging.TotalRemaining)} ج.م.");
+
+        return new ReportTable
+        {
+            Title = $"{Title} — {st.PartyName}",
+            Subtitle = $"الكود: {st.PartyCode}",
+            PeriodText = PeriodText,
+            Note = string.Join(" ", notes),
+            Columns = new List<ReportColumn>
+            {
+                new("التاريخ", ReportColumnKind.Date),
+                new("بيان"),
+                new("المستند"),
+                new(IsCustomer ? "مدين (عليه)" : "مدين (له)", ReportColumnKind.Money),
+                new(IsCustomer ? "دائن (له)" : "دائن (منه)", ReportColumnKind.Money),
+                new("الرصيد", ReportColumnKind.Money)
+            },
+            Rows = rows,
+            Totals = new object?[] { null, "الإجمالي والرصيد الختامي", null, st.TotalDebit, st.TotalCredit, st.ClosingBalance },
+            Summary = new List<ReportSummaryCard>
+            {
+                new("رصيد أول المدة", st.OpeningBalance),
+                new(IsCustomer ? "إجمالي المدين (عليه)" : "إجمالي المدين (له)", st.TotalDebit),
+                new(IsCustomer ? "إجمالي الدائن (له)" : "إجمالي الدائن (منه)", st.TotalCredit),
+                new("الرصيد الختامي", st.ClosingBalance),
+                new("المتأخر عن الاستحقاق", aging?.Overdue ?? 0)
+            }
+        };
+    }
+
+    private string UserDisplayName =>
+        !string.IsNullOrWhiteSpace(UserSession.FullName) ? UserSession.FullName : UserSession.Username;
+
+    private async Task PrintAsync()
+    {
+        if (statement is null || permissions?.CanPrint != true) return;
+        var html = ReportPrintHtmlBuilder.Build(BuildTable(), UserDisplayName);
+        await JS.InvokeVoidAsync("printHtml", html);
+    }
+
+    private async Task ExportAsync()
+    {
+        if (statement is null || permissions?.CanExport != true || isExporting) return;
+        isExporting = true;
+        try
+        {
+            var bytes = ReportExcelBuilder.Build(BuildTable(), UserDisplayName);
+            await JS.InvokeVoidAsync("downloadFile",
+                $"{Code}_{statement.PartyCode}_{DateTime.Now:yyyyMMdd}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                Convert.ToBase64String(bytes));
+        }
+        finally
+        {
+            isExporting = false;
+        }
+    }
+}

@@ -14,6 +14,28 @@ namespace YKCoatings.Models
         public int DocID { get; set; }
     }
 
+    // عنصر اختيار طرف في شاشات كشف الحساب بالتقارير
+    public class PartyPickerItemDto
+    {
+        public int PartyID { get; set; }
+        public string PartyCode { get; set; } = "";
+        public string PartyName { get; set; } = "";
+        public string? Phone { get; set; }
+        public decimal CurrentBalance { get; set; }
+    }
+
+    // أعمار ذمم طرف واحد: المتبقي على الفواتير المعتمدة بحسب التأخر عن الاستحقاق
+    public class PartyAgingDto
+    {
+        public decimal NotDue { get; set; }
+        public decimal Days1To30 { get; set; }
+        public decimal Days31To60 { get; set; }
+        public decimal Days61To90 { get; set; }
+        public decimal Over90 { get; set; }
+        public decimal TotalRemaining => NotDue + Days1To30 + Days31To60 + Days61To90 + Over90;
+        public decimal Overdue => Days1To30 + Days31To60 + Days61To90 + Over90;
+    }
+
     // كشف حساب تفصيلي لطرف: رصيد أول المدة وحركات مؤرخة ورصيد متحرك
     public class PartyStatementDto
     {

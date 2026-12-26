@@ -310,6 +310,7 @@ else
     private int changedCount => editedValues.Count;
     private string searchText = "";
     private string activeTab = "";
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
     private const string AiTabKey = "__AI__";
 
     protected override async Task OnInitializedAsync()
@@ -317,6 +318,8 @@ else
         if (!UserSession.IsLoggedIn){Navigation.NavigateTo("/login"); return;}
         if (!PermissionService.IsLoaded) await PermissionService.LoadPermissionsAsync(UserSession.UserID);
         permissions = PermissionService.GetModule("SCR_SETTINGS");
+        if (string.Equals(TabQuery, "ai", StringComparison.OrdinalIgnoreCase))
+            activeTab = AiTabKey;
         if (permissions != null && permissions.CanView) await LoadData();
     }
 
@@ -337,8 +340,11 @@ else
             if (!IsCurrentSettingsLoad(requestVersion, userId, pageUri)) return false;
 
             // إعدادات المساعد الذكي لها تبويبها الأخير الخاص؛ لا تظهر في المجموعات العامة.
+            // وAllowNegativeStock إعداد ميت لا يقرأه كود: البيع فوق المتاح ممنوع
+            // دائمًا حماية لطبقات FIFO، والصرف يكون على مراحل؛ يُخفى حتى لا يوهم.
             settings = (loadedSettings ?? new List<SettingDto>())
-                .Where(s => !string.Equals(s.SettingGroup, "Ai", StringComparison.OrdinalIgnoreCase))
+                .Where(s => !string.Equals(s.SettingGroup, "Ai", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(s.SettingKey, "AllowNegativeStock", StringComparison.OrdinalIgnoreCase))
                 .ToList();
             settingGroups = settings.Select(s => s.SettingGroup ?? "General").Distinct().OrderBy(g => g).ToList();
             if (activeTab != AiTabKey)

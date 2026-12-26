@@ -1,0 +1,196 @@
+@page "/reports/pending-deliveries"
+@using YKCoatings.Models
+@inject ReportService ReportService
+@inject PermissionService PermissionService
+@inject UserSessionService UserSession
+@inject NavigationManager Navigation
+
+<PageTitle>تسليمات متبقية</PageTitle>
+
+@if (!UserSession.IsLoggedIn)
+{
+    <div class="no-access-luxury" dir="rtl"><h4>يجب تسجيل الدخول</h4></div>
+}
+else if (isCheckingPermission)
+{
+    <div class="loading-luxury" dir="rtl"><div class="loader-luxury"></div><p>جاري التحقق من الصلاحية...</p></div>
+}
+else if (permissions?.CanView != true)
+{
+    <div class="no-access-luxury" dir="rtl">
+        <h4>لا توجد صلاحية لعرض هذا التقرير</h4>
+        <p>اطلب من مدير النظام منحك صلاحية «عرض» على تقرير «تسليمات متبقية» (SCR_RPT_PENDING_DELIVERY) من شاشة إدارة الصلاحيات.</p>
+        <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>عودة إلى مركز التقارير</button>
+    </div>
+}
+else
+{
+    <div class="pd-page" dir="rtl">
+        <div class="luxury-header-hybrid">
+            <div class="lh-gold-line"></div>
+            <div class="lh-content">
+                <div class="lh-right">
+                    <div class="lh-logo-wrap"><img src="/images/yk-icon-gold.png" alt="YK" class="lh-logo" /></div>
+                    <div class="lh-text">
+                        <h2 class="lh-title">تسليمات متبقية</h2>
+                        <p class="lh-subtitle">ما تبقى للعملاء على أوامر البيع المفتوحة، والمتاح منه الآن في مخزن الأمر</p>
+                    </div>
+                </div>
+                <div class="lh-actions">
+                    <button class="btn-luxury btn-ghost-luxury" @onclick='() => Navigation.NavigateTo("/reports")'>مركز التقارير</button>
+                    <button class="btn-luxury btn-primary-luxury" @onclick="LoadAsync" disabled="@isLoading">@(isLoading ? "جاري التحميل..." : "تحديث")</button>
+                </div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(loadError))
+        {
+            <div class="msg-luxury msg-error" role="alert">@loadError</div>
+        }
+        else if (isLoading)
+        {
+            <div class="loading-luxury"><div class="loader-luxury"></div><p>جاري تحميل التسليمات المتبقية...</p></div>
+        }
+        else
+        {
+            <div class="pd-cards">
+                <div class="pd-card"><span>سطور متبقية</span><strong>@lines.Count</strong><small>@lines.Select(l => l.SalesOrderID).Distinct().Count() أمر بيع</small></div>
+                <div class="pd-card ok"><span>جاهز للتسليم</span><strong>@lines.Count(l => l.ReadinessKind == "ok")</strong><small>المتاح يغطي المتبقي كاملًا</small></div>
+                <div class="pd-card wait"><span>متاح جزئيًا</span><strong>@lines.Count(l => l.ReadinessKind == "wait")</strong><small>يُصرف المتاح ويبقى الباقي</small></div>
+                <div class="pd-card bad"><span>بانتظار مخزون</span><strong>@lines.Count(l => l.ReadinessKind == "bad")</strong><small>لا متاح الآن في مخزن الأمر</small></div>
+            </div>
+
+            <div class="filter-luxury pd-filters">
+                <input type="text" class="pd-search" placeholder="ابحث بالعميل أو رقم الأمر أو الصنف..."
+                       @bind="searchTerm" @bind:event="oninput" />
+                <div class="select-wrap-luxury">
+                    <select @bind="readinessFilter">
+                        <option value="">كل الحالات</option>
+                        <option value="ok">جاهز للتسليم</option>
+                        <option value="wait">متاح جزئيًا</option>
+                        <option value="bad">بانتظار مخزون</option>
+                    </select>
+                    <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+                </div>
+            </div>
+
+            @if (!Filtered.Any())
+            {
+                <div class="pd-empty">@(lines.Any() ? "لا سطور تطابق البحث أو الحالة المختارة." : "لا تسليمات متبقية؛ كل أوامر البيع المفتوحة مسلّمة كاملة.")</div>
+            }
+            else
+            {
+                <div class="tbl-card-luxury"><div class="table-responsive">
+                    <table class="tbl-luxury pd-table">
+                        <thead><tr>
+                            <th>العميل</th><th>أمر البيع</th><th class="tc">تاريخ الأمر</th>
+                            <th>الصنف</th><th>الوحدة</th><th>المخزن</th>
+                            <th class="tc">المطلوب</th><th class="tc">المسلّم</th>
+                            <th class="tc">المتبقي</th><th class="tc">المتاح الآن</th>
+                            <th class="tc">الحالة</th><th class="tc">إجراء</th>
+                        </tr></thead>
+                        <tbody>
+                            @{ var seenOrders = new HashSet<int>(); }
+                            @foreach (var line in Filtered)
+                            {
+                                var firstOfOrder = seenOrders.Add(line.SalesOrderID);
+                                <tr>
+                                    <td class="td-bold">@line.CustomerName</td>
+                                    <td><code class="code-tag-luxury">@line.OrderNumber</code><div class="pd-sub">@line.OrderStatusName</div></td>
+                                    <td class="tc">@line.OrderDate.ToString("dd/MM/yyyy")</td>
+                                    <td>@line.ItemName<div class="pd-sub">@line.ItemCode</div></td>
+                                    <td class="td-muted">@line.UnitName</td>
+                                    <td class="td-muted">@(line.WarehouseName ?? "غير محدد")</td>
+                                    <td class="tc num-cell">@Qty(line.OrderedQty)</td>
+                                    <td class="tc num-cell">@Qty(line.DeliveredQty)</td>
+                                    <td class="tc num-cell"><strong>@Qty(line.RemainingQty)</strong></td>
+                                    <td class="tc num-cell">@Qty(line.AvailableQty)</td>
+                                    <td class="tc"><span class="pd-chip @line.ReadinessKind">@line.Readiness</span></td>
+                                    <td class="tc">
+                                        @if (firstOfOrder && canCreateInvoice)
+                                        {
+                                            var orderAvailable = lines.Where(l => l.SalesOrderID == line.SalesOrderID)
+                                                .Sum(l => Math.Min(l.RemainingQty, Math.Max(l.AvailableQty, 0)));
+                                            <button class="btn-luxury btn-primary-luxury btn-sm-luxury"
+                                                    disabled="@(orderAvailable <= 0)"
+                                                    title="@(orderAvailable <= 0 ? "لا متاح الآن لأي سطر في هذا الأمر" : "إنشاء فاتورة بالمتاح من المتبقي")"
+                                                    @onclick="() => CreateRemainderInvoice(line.SalesOrderID)">
+                                                إنشاء فاتورة الباقي
+                                            </button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div></div>
+                <p class="pd-note">المتاح هو رصيد مخزن الأمر بعد المحجوز، بوحدة سطر الأمر. فاتورة الباقي تبدأ بكمية الأقل من المتبقي والمتاح لكل سطر، ويبقى ما لم يُسلَّم حقًا للعميل على الأمر.</p>
+            }
+        }
+    </div>
+}
+
+<style>
+    .pd-page{padding:18px}
+    .pd-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+    .pd-card{background:var(--yk-surface,#fff);border:1px solid var(--yk-border,#e8e2d0);border-top:3px solid var(--yk-gold,#D4AF37);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+    .pd-card span{font-size:.82rem;color:var(--yk-text-2,#5b6b82);font-weight:700}
+    .pd-card strong{font-size:1.6rem;line-height:1.1}
+    .pd-card small{color:var(--yk-text-3,#8B95A5)}
+    .pd-card.ok{border-top-color:var(--yk-success,#059669)}
+    .pd-card.wait{border-top-color:var(--yk-warning,#d97706)}
+    .pd-card.bad{border-top-color:var(--yk-danger,#dc2626)}
+    .pd-filters{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+    .pd-search{flex:1;min-width:220px;height:44px;border:1px solid var(--yk-border,#e8e2d0);border-radius:10px;padding:0 14px;font:inherit;background:var(--yk-surface,#fff)}
+    .pd-empty{padding:36px;text-align:center;color:var(--yk-text-2,#5b6b82);background:var(--yk-surface,#fff);border:1px dashed var(--yk-border,#e8e2d0);border-radius:14px}
+    .pd-sub{font-size:.75rem;color:var(--yk-text-3,#8B95A5)}
+    .pd-chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:800;white-space:nowrap}
+    .pd-chip.ok{background:var(--yk-success-soft,#e6f4ea);color:var(--yk-success,#059669)}
+    .pd-chip.wait{background:var(--yk-warning-soft,#fdf3e3);color:var(--yk-warning,#d97706)}
+    .pd-chip.bad{background:var(--yk-danger-soft,#fdeaea);color:var(--yk-danger,#dc2626)}
+    .pd-note{color:var(--yk-text-2,#5b6b82);font-size:.85rem;margin-top:10px}
+    @@media (max-width:900px){.pd-cards{grid-template-columns:repeat(2,1fr)}}
+</style>
+
+@code {
+    private ModulePermissionDto? permissions;
+    private bool isCheckingPermission = true;
+    private bool isLoading = true;
+    private string loadError = "";
+    private List<PendingDeliveryLineDto> lines = new();
+    private string searchTerm = "";
+    private string readinessFilter = "";
+    private bool canCreateInvoice => PermissionService.CanAdd("SCR_SINV");
+
+    private IEnumerable<PendingDeliveryLineDto> Filtered => lines.Where(l =>
+        (string.IsNullOrEmpty(readinessFilter) || l.ReadinessKind == readinessFilter) &&
+        (string.IsNullOrWhiteSpace(searchTerm)
+            || (l.CustomerName?.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)
+            || (l.OrderNumber?.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)
+            || (l.ItemName?.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)
+            || (l.ItemCode?.Contains(searchTerm.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)));
+
+    private static string Qty(decimal value) => value.ToString("#,##0.####");
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!UserSession.IsLoggedIn) { Navigation.NavigateTo("/login"); return; }
+        if (!PermissionService.IsLoaded) await PermissionService.LoadPermissionsAsync(UserSession.UserID);
+        permissions = PermissionService.GetModule(ReportService.PendingDeliveryCode);
+        isCheckingPermission = false;
+        if (permissions?.CanView == true) await LoadAsync();
+        else isLoading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        isLoading = true;
+        loadError = "";
+        try { lines = await ReportService.GetPendingDeliveriesAsync(); }
+        catch (Exception ex) { loadError = "تعذر تحميل التسليمات المتبقية: " + ex.Message; }
+        finally { isLoading = false; }
+    }
+
+    private void CreateRemainderInvoice(int salesOrderId) =>
+        Navigation.NavigateTo($"/sales-invoices/new?source=order&orderId={salesOrderId}");
+}

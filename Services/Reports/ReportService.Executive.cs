@@ -524,6 +524,16 @@ namespace YKCoatings.Services
                     pending.Where(r => r.Count > 0).Select(r => $"{r.DocType} {r.Count}"));
             }
 
+            // تسليمات متبقية للعملاء (الصرف على مراحل) بصلاحية شاشتها.
+            dto.CanPendingDeliveries = await HasViewAsync(PendingDeliveryCode);
+            if (dto.CanPendingDeliveries)
+            {
+                var pendingDeliveries = await QueryPendingDeliveriesAsync();
+                dto.Alerts.PendingDeliveryLines = pendingDeliveries.Count;
+                dto.Alerts.PendingDeliveryReadyLines =
+                    pendingDeliveries.Count(l => l.ReadinessKind == "ok");
+            }
+
             // ---------- أحدث المستندات ----------
             var latestParts = new List<string>();
             if (dto.CanSales)

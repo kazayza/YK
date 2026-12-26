@@ -507,7 +507,24 @@ WHERE BOMID=@BOMID AND InputPercentage IS NOT NULL AND BOMDetailID<>@ExcludeID",
             using var connection = CreateConnection();
 
             // تكلفة القائمة حية من آخر سعر شراء، مطابقة لشبكة المكونات وملخص التكاليف.
+            // تُحسب تكلفة كل سطر أولًا في CTE لأن تعبير التكلفة الحية يحمل استعلامات
+            // تحويل فرعية، وSQL Server يمنع SUM فوق تعبير يحتوي استعلامًا فرعيًا.
             var sql = $@"
+WITH BOMLineCosts AS
+(
+    SELECT
+        bd.BOMID,
+        bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0)
+            * {LiveUnitCostExpr("bd", "ci")} AS LineCost
+    FROM dbo.BOMDetails bd
+    INNER JOIN dbo.Items ci ON ci.ItemID = bd.ItemID
+),
+BOMCosts AS
+(
+    SELECT BOMID, SUM(LineCost) AS TotalMaterialCost
+    FROM BOMLineCosts
+    GROUP BY BOMID
+)
 SELECT
     b.BOMID,
     b.BOMCode,
@@ -540,20 +557,15 @@ SELECT
             FROM dbo.BOMDetails bd
             INNER JOIN dbo.Items ci ON ci.ItemID = bd.ItemID
             WHERE bd.BOMID = b.BOMID AND bd.MaterialType = 1 AND ci.ItemType = 4), 0) AS FinishedProductComponentCount,
-    ISNULL((SELECT SUM(bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * {LiveUnitCostExpr("bd", "ci")})
-            FROM dbo.BOMDetails bd
-            INNER JOIN dbo.Items ci ON ci.ItemID = bd.ItemID
-            WHERE bd.BOMID = b.BOMID), 0) AS TotalMaterialCost,
+    ISNULL(bc.TotalMaterialCost, 0) AS TotalMaterialCost,
     ISNULL(b.LaborCostPerBatch, 0) AS LaborCostPerBatch,
     ISNULL(b.OverheadCostPerBatch, 0) AS OverheadCostPerBatch,
-    ISNULL((SELECT SUM(bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * {LiveUnitCostExpr("bd", "ci")})
-            FROM dbo.BOMDetails bd
-            INNER JOIN dbo.Items ci ON ci.ItemID = bd.ItemID
-            WHERE bd.BOMID = b.BOMID), 0)
+    ISNULL(bc.TotalMaterialCost, 0)
         + ISNULL(b.LaborCostPerBatch, 0)
         + ISNULL(b.OverheadCostPerBatch, 0) AS TotalBatchCost,
     ISNULL(b.IsActive, 1) AS IsActive
 FROM dbo.BillOfMaterials b
+LEFT JOIN BOMCosts bc ON bc.BOMID = b.BOMID
 LEFT JOIN dbo.Items i ON b.ProductItemID = i.ItemID
 LEFT JOIN dbo.Units bu ON b.BatchUnitID = bu.UnitID
 LEFT JOIN dbo.Units ou ON b.OutputUnitID = ou.UnitID
@@ -2268,25 +2280,38 @@ WHERE BOMID=@BOMID AND
             using var connection = CreateConnection();
 
             // ملخص التكاليف حي من آخر سعر شراء، مطابق لشبكة المكونات وقائمة الوصفات.
+            // تكلفة السطر تُحسب أولًا في CTE، ثم تُجمع كعمود عادي؛ لأن تعبير
+            // التكلفة الحية يحمل استعلامات تحويل فرعية لا يجوز وضعها داخل SUM.
             var sql = $@"
+WITH BOMLineCosts AS
+(
+    SELECT
+        bd.MaterialType,
+        i.ItemType,
+        bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0)
+            * {LiveUnitCostExpr("bd", "i")} AS LineCost
+    FROM dbo.BOMDetails bd
+    INNER JOIN dbo.Items i ON i.ItemID = bd.ItemID
+    WHERE bd.BOMID = @BOMID
+),
+BOMCostTotals AS
+(
+    SELECT
+        ISNULL(SUM(CASE WHEN MaterialType = 1 AND ItemType = 1 THEN LineCost ELSE 0 END), 0) AS RawMaterialCost,
+        ISNULL(SUM(CASE WHEN MaterialType = 2 THEN LineCost ELSE 0 END), 0) AS PackagingCost,
+        ISNULL(SUM(CASE WHEN MaterialType = 1 AND ItemType = 4 THEN LineCost ELSE 0 END), 0) AS FinishedProductComponentCost
+    FROM BOMLineCosts
+)
 SELECT
-    ISNULL((SELECT SUM(bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * {LiveUnitCostExpr("bd", "i")})
-            FROM dbo.BOMDetails bd
-            INNER JOIN dbo.Items i ON i.ItemID = bd.ItemID
-            WHERE bd.BOMID = @BOMID AND bd.MaterialType = 1 AND i.ItemType = 1), 0) AS RawMaterialCost,
-    ISNULL((SELECT SUM(bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * {LiveUnitCostExpr("bd", "i")})
-            FROM dbo.BOMDetails bd
-            INNER JOIN dbo.Items i ON i.ItemID = bd.ItemID
-            WHERE bd.BOMID = @BOMID AND bd.MaterialType = 2), 0) AS PackagingCost,
-    ISNULL((SELECT SUM(bd.Quantity * (1 + ISNULL(bd.WastePercent, 0) / 100.0) * {LiveUnitCostExpr("bd", "i")})
-            FROM dbo.BOMDetails bd
-            INNER JOIN dbo.Items i ON i.ItemID = bd.ItemID
-            WHERE bd.BOMID = @BOMID AND bd.MaterialType = 1 AND i.ItemType = 4), 0) AS FinishedProductComponentCost,
-    ISNULL(LaborCostPerBatch, 0) AS LaborCost,
-    ISNULL(OverheadCostPerBatch, 0) AS OverheadCost,
-    ISNULL(OutputQty, 0) AS OutputQty
-FROM dbo.BillOfMaterials
-WHERE BOMID = @BOMID";
+    ct.RawMaterialCost,
+    ct.PackagingCost,
+    ct.FinishedProductComponentCost,
+    ISNULL(b.LaborCostPerBatch, 0) AS LaborCost,
+    ISNULL(b.OverheadCostPerBatch, 0) AS OverheadCost,
+    ISNULL(b.OutputQty, 0) AS OutputQty
+FROM dbo.BillOfMaterials b
+CROSS JOIN BOMCostTotals ct
+WHERE b.BOMID = @BOMID";
 
             var data = await connection.QueryFirstOrDefaultAsync<dynamic>(sql, new { BOMID = bomId });
 

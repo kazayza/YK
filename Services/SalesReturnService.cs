@@ -606,6 +606,8 @@ namespace YKCoatings.Services
                       WHERE ReturnID=@ReturnID AND ReturnStatus=2;",
                     new { ReturnID = returnId, EmployeeID = employeeId, UserID = userId }, transaction);
                 if (approved != 1) throw new InvalidOperationException("تغيرت حالة المرتجع؛ أعد تحميله قبل الاعتماد.");
+                await SalesOrderDeliveryTracker.ApplyApprovedReturnAsync(
+                    connection, transaction, returnId, userId);
                 if (createdBy.HasValue)
                 {
                     await InsertReturnWorkflowNotificationAsync(connection, transaction,

@@ -262,6 +262,9 @@ namespace YKCoatings.Models
         public decimal OrderedQty { get; set; }
         public decimal DeliveredQty { get; set; }
         public decimal RemainingQty { get; set; }
+        // المتاح في مخزن الفاتورة بوحدة سطر الأمر (بعد المحجوز وتحويل الوحدة).
+        public decimal AvailableQty { get; set; }
+        public string? WarehouseName { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal DiscountPercent { get; set; }
         public decimal TaxRate { get; set; }
